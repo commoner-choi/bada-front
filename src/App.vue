@@ -77,6 +77,12 @@ const VALID_EXP: ExperienceKey[] = ['travel', 'surfing', 'fishing', 'scuba', 'mu
 const VALID_SORT: SortKey[] = ['ai', 'index', 'community', 'distance']
 const ALL_SORT: SortKey[] = ['index', 'community', 'distance']
 const VALID_TIME_SLOTS: ApiTimeSlot[] = ['오전', '오후']
+const MIN_PASSWORD_LENGTH = 8
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: '소셜 로그인을 취소했습니다.',
+  email_exists: '다른 로그인 방법으로 이미 가입된 이메일입니다. 처음 가입한 방법으로 로그인해 주세요.',
+  failed: '소셜 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+}
 
 const page = ref<Page>('home')
 const spotId = ref('')
@@ -602,6 +608,14 @@ async function initializeSession() {
 
 async function completeOAuthLogin() {
   authMessage.value = ''
+  const oauthError = new URLSearchParams(window.location.search).get('error')
+  if (oauthError !== null) {
+    // 실패했는데 토큰을 갱신하면 남아 있던 쿠키의 이전 계정으로 로그인된다.
+    authMessage.value = OAUTH_ERROR_MESSAGES[oauthError] ?? OAUTH_ERROR_MESSAGES.failed
+    history.replaceState(null, '', '/auth')
+    applyRoute()
+    return
+  }
   try {
     const result = await authApi.refresh()
     applyUser(result.user, result.accessToken)
@@ -1270,8 +1284,8 @@ async function submitAuth() {
     authMessage.value = '올바른 이메일을 입력하세요.'
     return
   }
-  if (password.length < 6) {
-    authMessage.value = '비밀번호는 6자 이상이어야 합니다.'
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    authMessage.value = `비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`
     return
   }
   if (authMode.value === 'signup' && !displayName) {
@@ -1326,8 +1340,8 @@ async function saveProfile() {
 }
 
 async function changePassword() {
-  if (settingsForm.newPassword.length < 6) {
-    showToast('비밀번호는 6자 이상이어야 합니다.', 'error')
+  if (settingsForm.newPassword.length < MIN_PASSWORD_LENGTH) {
+    showToast(`비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`, 'error')
     return
   }
   if (settingsForm.newPassword !== settingsForm.confirmPassword) {
