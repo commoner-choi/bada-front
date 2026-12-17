@@ -220,6 +220,7 @@ function toneColor(label: IndexLabel) {
   const level = INDEX_LEVEL[label]
   if (level >= 4) return '#3b82f6'
   if (level === 3) return '#f59e0b'
+  if (level === 0) return '#94a3b8'
   return '#ef4444'
 }
 

@@ -868,6 +868,10 @@ textarea:focus {
   background: var(--destructive);
 }
 
+.none {
+  background: #94a3b8;
+}
+
 .leaflet-map-shell {
   position: relative;
   margin-bottom: 48px;
@@ -1096,6 +1100,14 @@ textarea:focus {
   background: rgba(239, 68, 68, 0.1);
   color: var(--destructive);
   border-color: rgba(239, 68, 68, 0.2);
+}
+
+.bg-muted\/10,
+.text-muted,
+.border-muted\/20 {
+  background: rgba(100, 116, 139, 0.1);
+  color: var(--muted);
+  border-color: rgba(100, 116, 139, 0.2);
 }
 
 .highlight {
@@ -1400,6 +1412,17 @@ textarea:focus {
   border: 1px dashed var(--border);
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.6);
+}
+
+.load-error {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin-bottom: 48px;
+}
+
+.load-error p {
+  margin: 0;
 }
 
 .spot-rows {
