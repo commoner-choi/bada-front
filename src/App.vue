@@ -983,7 +983,8 @@ function saveCommunity() {
 }
 
 async function submitPost() {
-  if (!currentSpot.value || !postForm.title.trim() || !postForm.content.trim()) return
+  const spot = currentSpot.value
+  if (!spot || !postForm.title.trim() || !postForm.content.trim()) return
   let imageUrls = postForm.imageUrl.trim() ? [postForm.imageUrl.trim()] : []
   if (postImageFiles.value.length) {
     try {
@@ -991,6 +992,8 @@ async function submitPost() {
       apiState.error = ''
     } catch (error) {
       apiState.error = apiErrorMessage(error)
+      showToast(`사진을 올리지 못해 게시글을 등록하지 않았습니다. ${apiState.error}`, 'error')
+      return
     }
   }
   const draft = {
@@ -1000,33 +1003,23 @@ async function submitPost() {
     imageUrls,
   }
   try {
-    const created = await postApi.create(currentSpot.value.id, draft)
+    const created = await postApi.create(spot.id, draft)
     community.value.unshift(mapPost({
       ...draft,
       ...created,
-      spotId: created.spotId ?? currentSpot.value.id,
+      spotId: created.spotId ?? spot.id,
       writer: created.writer ?? {
         userId: user.id,
         email: user.email,
         nickname: user.name,
         profileImageUrl: user.avatarUrl,
       },
-    }, currentSpot.value.id))
+    }, spot.id))
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    community.value.unshift({
-      id: crypto.randomUUID(),
-      spotId: currentSpot.value.id,
-      ...draft,
-      createdAt: new Date().toISOString(),
-      author: user.name,
-      authorEmail: user.email,
-      likeCount: 0,
-      liked: false,
-      commentCount: 0,
-      comments: [],
-    })
+    showToast(`게시글을 등록하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   postForm.title = ''
   postForm.content = ''
@@ -1034,20 +1027,21 @@ async function submitPost() {
   postImageFiles.value = []
   if (postImageInput.value) postImageInput.value.value = ''
   saveCommunity()
+  showToast('게시글이 등록되었습니다.')
 }
 
 async function deletePost(id: string) {
-  let deleteFailed = false
   try {
     await postApi.delete(id)
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    deleteFailed = true
+    showToast(`게시글을 삭제하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   community.value = community.value.filter((post) => post.id !== id)
   saveCommunity()
-  showToast(deleteFailed ? `로컬에서 삭제했습니다. API 오류 · ${apiState.error}` : '게시글이 삭제되었습니다.', deleteFailed ? 'error' : 'success')
+  showToast('게시글이 삭제되었습니다.')
 }
 
 async function submitComment(post: CommunityPost) {
@@ -1059,12 +1053,8 @@ async function submitComment(post: CommunityPost) {
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    post.comments.push({
-      id: crypto.randomUUID(),
-      content: draft.slice(0, 1000),
-      createdAt: new Date().toISOString(),
-      author: user.name,
-    })
+    showToast(`댓글을 등록하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   commentDrafts[post.id] = ''
   post.commentCount = post.comments.length
@@ -1094,33 +1084,33 @@ async function toggleLike(post: CommunityPost) {
   saveCommunity()
 }
 
-async function editPost(post: CommunityPost) {
-  const title = window.prompt('수정할 제목을 입력하세요.', post.title)?.trim()
+// 수정에 실패하면 화면의 글은 그대로 두고, 입력한 내용을 채운 입력창을 다시 연다.
+async function editPost(post: CommunityPost, draft = { title: post.title, content: post.content }, notice = '') {
+  const title = window.prompt(`${notice}수정할 제목을 입력하세요.`, draft.title)?.trim()
   if (!title) return
-  const content = window.prompt('수정할 내용을 입력하세요.', post.content)?.trim()
+  const content = window.prompt(`${notice}수정할 내용을 입력하세요.`, draft.content)?.trim()
   if (!content) return
   try {
     const updated = await postApi.update(post.id, { title, content, imageUrls: post.imageUrls })
     Object.assign(post, mapPost(updated, post.spotId))
     apiState.error = ''
   } catch (error) {
-    post.title = title
-    post.content = content
     apiState.error = apiErrorMessage(error)
+    return editPost(post, { title, content }, `수정하지 못했습니다. ${apiState.error}\n`)
   }
   saveCommunity()
   showToast('게시글이 수정되었습니다.')
 }
 
-async function editComment(comment: CommunityComment) {
-  const content = window.prompt('수정할 댓글을 입력하세요.', comment.content)?.trim()
+async function editComment(comment: CommunityComment, draft = comment.content, notice = '') {
+  const content = window.prompt(`${notice}수정할 댓글을 입력하세요.`, draft)?.trim()
   if (!content) return
   try {
     Object.assign(comment, mapComment(await postApi.updateComment(comment.id, { content })))
     apiState.error = ''
   } catch (error) {
-    comment.content = content
     apiState.error = apiErrorMessage(error)
+    return editComment(comment, content, `수정하지 못했습니다. ${apiState.error}\n`)
   }
   saveCommunity()
   showToast('댓글이 수정되었습니다.')
@@ -1132,6 +1122,8 @@ async function deleteComment(post: CommunityPost, commentId: string) {
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    showToast(`댓글을 삭제하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   post.comments = post.comments.filter((comment) => comment.id !== commentId)
   post.commentCount = post.comments.length
@@ -1327,13 +1319,10 @@ async function saveProfile() {
     applyUser({ ...updated, email: updated.email ?? user.email, nickname: updated.nickname ?? name.slice(0, 40) })
     apiState.error = ''
     showToast('닉네임이 성공적으로 변경되었습니다.')
-    return
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    showToast(`닉네임을 변경하지 못했습니다. ${apiState.error}`, 'error')
   }
-  user.name = name.slice(0, 40)
-  saveUser()
-  showToast('닉네임이 성공적으로 변경되었습니다.')
 }
 
 async function changePassword() {
