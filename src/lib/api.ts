@@ -275,9 +275,9 @@ export const userApi = {
 };
 
 export const spotApi = {
-  async dashboard(experience: ExperienceKey, targetDate: string, sort: AppSort, limit = 6, loc?: { lat: number; lon: number } | null) {
+  async dashboard(experience: ExperienceKey, targetDate: string, sort: AppSort, limit = 6, loc?: { lat: number; lon: number } | null, timeSlot?: ApiTimeSlot) {
     const { data } = await apiClient.get("/dashboard", {
-      params: paramsWithLocation({ experience: toApiExperience(experience), targetDate, sort: toApiSort(sort), limit }, loc),
+      params: paramsWithLocation({ experience: toApiExperience(experience), targetDate, sort: toApiSort(sort), limit, ...(timeSlot ? { timeSlot } : {}) }, loc),
     });
     return extractList<Record<string, unknown>>(data);
   },
@@ -288,9 +288,9 @@ export const spotApi = {
     });
     return extractList<Record<string, unknown>>(data);
   },
-  async list(experience: ExperienceKey, targetDate: string, sort: AppSort, keyword = "", loc?: { lat: number; lon: number } | null) {
+  async list(experience: ExperienceKey, targetDate: string, sort: AppSort, keyword = "", loc?: { lat: number; lon: number } | null, timeSlot?: ApiTimeSlot) {
     const { data } = await apiClient.get("/spots", {
-      params: paramsWithLocation({ experience: toApiExperience(experience), targetDate, sort: toApiSort(sort), keyword, page: 1, pageSize: 100 }, loc),
+      params: paramsWithLocation({ experience: toApiExperience(experience), targetDate, sort: toApiSort(sort), keyword, page: 1, pageSize: 100, ...(timeSlot ? { timeSlot } : {}) }, loc),
     });
     return extractList<Record<string, unknown>>(data);
   },
@@ -485,13 +485,13 @@ function normalizeIndex(value: unknown): IndexLabel {
     if (value >= 20) return "나쁨";
     return "매우나쁨";
   }
-  const text = String(value ?? "보통");
+  const text = String(value ?? "");
   if (["매우좋음", "좋음", "보통", "나쁨", "매우나쁨"].includes(text)) return text as IndexLabel;
   if (["excellent", "veryGood", "VERY_GOOD"].includes(text)) return "매우좋음";
   if (["good", "GOOD"].includes(text)) return "좋음";
   if (["bad", "BAD"].includes(text)) return "나쁨";
   if (["veryBad", "VERY_BAD"].includes(text)) return "매우나쁨";
-  return "보통";
+  return "예보 없음";
 }
 
 function numberValue(value: unknown, fallback: number) {

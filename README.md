@@ -106,9 +106,10 @@ src/
   style.css               # 전역 스타일
   components/
     LeafletMap.vue        # 지도 컴포넌트
+    LoadError.vue         # 장소 조회 실패 안내와 다시 시도 버튼
   lib/
     api.ts                # API 클라이언트와 타입/정규화 유틸
-    marine-data.ts        # 로컬 fallback 해양 스팟 데이터
+    marine-data.ts        # 체험·지수 타입과 표시 기준
     spot-utils.ts         # 검색, 정렬, 거리 계산 유틸
     date-utils.ts         # 날짜 옵션 유틸
 public/
@@ -121,4 +122,4 @@ postman_collection.json   # 백엔드 API 명세
 
 - 현재 라우팅은 Vue Router 없이 `history.pushState`와 내부 `page` 상태로 처리합니다.
 - API 응답 구조가 `data`, `result`, `body`로 감싸져 있어도 `unwrap`/`extractList` 유틸에서 최대한 흡수합니다.
-- API 장애 또는 빈 응답 상황에서도 일부 화면은 `marine-data.ts`의 로컬 fallback 데이터를 사용합니다.
+- 장소 API가 실패하면 예시 데이터로 채우지 않고 오류 안내와 다시 시도 버튼을 보여 줍니다. 예보가 없는 장소는 `예보 없음`으로 표시합니다.
