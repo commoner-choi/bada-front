@@ -4,9 +4,7 @@ import {
   EXPERIENCE_DESC,
   EXPERIENCE_LABELS,
   INDEX_LEVEL,
-  SPOTS_BY_EXPERIENCE,
-  getSpot as getStaticSpot,
-  getSpots,
+  hasForecast,
   indexTone,
   type ExperienceKey,
   type IndexLabel,
@@ -38,6 +36,7 @@ import {
   type ApiUser,
 } from './lib/api'
 import LeafletMap from './components/LeafletMap.vue'
+import LoadError from './components/LoadError.vue'
 
 type Page = 'home' | 'all' | 'spot' | 'auth' | 'me' | 'settings'
 type CommunityPost = {
@@ -78,6 +77,12 @@ const VALID_EXP: ExperienceKey[] = ['travel', 'surfing', 'fishing', 'scuba', 'mu
 const VALID_SORT: SortKey[] = ['ai', 'index', 'community', 'distance']
 const ALL_SORT: SortKey[] = ['index', 'community', 'distance']
 const VALID_TIME_SLOTS: ApiTimeSlot[] = ['오전', '오후']
+const MIN_PASSWORD_LENGTH = 8
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: '소셜 로그인을 취소했습니다.',
+  email_exists: '다른 로그인 방법으로 이미 가입된 이메일입니다. 처음 가입한 방법으로 로그인해 주세요.',
+  failed: '소셜 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+}
 
 const page = ref<Page>('home')
 const spotId = ref('')
@@ -95,6 +100,7 @@ const hoveredHomeSpotId = ref<string | undefined>()
 const openDateMenu = ref<'home' | 'all' | null>(null)
 const selectedDate = ref(defaultDate())
 const listDate = ref(defaultDate())
+const spotTargetDate = ref(defaultDate())
 const geo = reactive<{ loc: { lat: number; lon: number } | null; loading: boolean; error: string | null }>({
   loc: null,
   loading: false,
@@ -125,7 +131,10 @@ const authForm = reactive({ email: '', password: '', displayName: '' })
 const authMessage = ref('')
 const apiState = reactive({ loading: false, error: '' })
 const toast = reactive<Toast>({ show: false, message: '', tone: 'success' })
+const homeLoad = reactive({ loading: false, error: '' })
+const allLoad = reactive({ loading: false, error: '' })
 const spotDetailLoading = ref(false)
+const spotDetailError = ref('')
 const chatOpen = ref(false)
 const chatDraft = ref('')
 const chatLoading = ref(false)
@@ -141,7 +150,17 @@ const chatMessages = ref<ChatMessage[]>([
 let toastTimer: number | undefined
 let chatMessageId = 1
 let homeLoadToken = 0
+let allLoadToken = 0
 const remoteSpots = reactive<Record<ExperienceKey, Spot[]>>({
+  travel: [],
+  surfing: [],
+  fishing: [],
+  scuba: [],
+  mudflat: [],
+  swimming: [],
+})
+// 마커 응답에는 수온·파고·지역이 없어 목록(remoteSpots)과 섞으면 0으로 보인다.
+const homeMarkers = reactive<Record<ExperienceKey, Spot[]>>({
   travel: [],
   surfing: [],
   fishing: [],
@@ -182,16 +201,17 @@ const counts = computed<Record<string, number>>(() => {
   return acc
 })
 
-const homeSpots = computed(() => spotsFor(homeExperience.value))
-const homeCardSpots = computed(() => homeCards[homeExperience.value].length ? homeCards[homeExperience.value] : homeSpots.value)
+// 불러오지 못했을 때 앞서 받은 값을 보여 주면 다른 날짜의 지수가 지금 고른 날짜의 것처럼 보인다.
+const homeSpots = computed(() => (homeLoad.error ? [] : homeMarkers[homeExperience.value]))
+const homeCardSpots = computed(() => (homeLoad.error ? [] : homeCards[homeExperience.value]))
 const homeSorted = computed(() => sortSpots(homeCardSpots.value, homeSort.value, { counts: counts.value, userLoc: geo.loc }))
 const homeMapSpots = computed(() => sortSpots(homeSpots.value, homeSort.value, { counts: counts.value, userLoc: geo.loc }))
 const homePreview = computed(() => homeSorted.value.slice(0, 6))
 const homeDateLabel = computed(() => dateOptions.value.find((o) => o.value === selectedDate.value)?.label ?? selectedDate.value)
 const homeTimeSlotSelectable = computed(() => isTimeSlotSelectable(selectedDate.value))
-const selectedHomeTimeSlot = computed(() => (homeTimeSlotSelectable.value ? homeTimeSlot.value : undefined))
+const selectedHomeTimeSlot = computed(() => (homeTimeSlotSelectable.value && homeExperience.value !== 'mudflat' ? homeTimeSlot.value : undefined))
 
-const allSpots = computed(() => spotsFor(allExp.value))
+const allSpots = computed(() => (allLoad.error ? [] : remoteSpots[allExp.value]))
 const regions = computed(() => {
   const map = new Map<string, number>()
   for (const spot of allSpots.value) {
@@ -216,7 +236,6 @@ const listDateLabel = computed(() => dateOptions.value.find((o) => o.value === l
 const allTimeSlotSelectable = computed(() => isTimeSlotSelectable(listDate.value))
 const selectedAllTimeSlot = computed(() => (allTimeSlotSelectable.value && allExp.value !== 'mudflat' ? allTimeSlot.value : undefined))
 const currentSpot = computed(() => getSpot(spotId.value))
-const spotTargetDate = computed(() => (spotId.value ? targetDateForSpot(spotId.value) : selectedDate.value))
 const spotTimeSlotSelectable = computed(() => isTimeSlotSelectable(spotTargetDate.value))
 const selectedSpotTimeSlot = computed(() => (spotTimeSlotSelectable.value ? spotTimeSlot.value : undefined))
 const spotPosts = computed(() => community.value.filter((post) => post.spotId === spotId.value))
@@ -258,6 +277,10 @@ watch(
   },
 )
 
+watch([spotId, spotTargetDate], () => {
+  spotDetailError.value = ''
+})
+
 watch([page, spotId, listDate], () => {
   if (page.value === 'spot' && spotId.value) {
     void loadSpotDetail(spotId.value)
@@ -287,6 +310,9 @@ function applyRoute() {
     allQuery.value = url.searchParams.get('q') ?? ''
     allRegion.value = url.searchParams.get('region') ?? undefined
   } else if (parts[0] === 'spot' && parts[1]) {
+    // 상세는 들어오기 직전 화면에서 고른 날짜를 따른다. 그 밖의 화면에서 돌아오면 보던 날짜를 유지한다.
+    if (page.value === 'home') spotTargetDate.value = selectedDate.value
+    else if (page.value === 'all' || page.value === 'me') spotTargetDate.value = listDate.value
     page.value = 'spot'
     spotId.value = parts[1]
   } else if (parts[0] === 'auth' || (parts[0] === 'oauth' && parts[1] === 'callback')) {
@@ -338,31 +364,21 @@ function parseAllSort(value: string | null): SortKey {
   return ALL_SORT.includes(value as SortKey) ? (value as SortKey) : 'index'
 }
 
-function spotsFor(exp: ExperienceKey) {
-  return remoteSpots[exp].length ? remoteSpots[exp] : getSpots(exp)
-}
-
 function getSpot(id: string) {
   return remoteSpotDetails[id]
     ?? Object.values(homeCards).flat().find((spot) => spot.id === id)
     ?? Object.values(remoteSpots).flat().find((spot) => spot.id === id)
-    ?? getStaticSpot(id)
-}
-
-function fallbackFor(raw: Record<string, unknown>, exp: ExperienceKey) {
-  const id = String(raw.spotId ?? raw.id ?? '')
-  const name = String(raw.spotName ?? raw.name ?? '')
-  return getStaticSpot(id) ?? SPOTS_BY_EXPERIENCE[exp].find((spot) => spot.name === name)
+    ?? Object.values(homeMarkers).flat().find((spot) => spot.id === id)
 }
 
 function apiErrorMessage(error: unknown) {
-  const anyError = error as { response?: { data?: unknown; status?: number }; message?: string }
+  const anyError = error as { response?: { data?: unknown; status?: number } }
   const data = anyError.response?.data
   if (data && typeof data === 'object') {
     const obj = data as Record<string, unknown>
     return String(obj.message ?? obj.error ?? `API 오류 (${anyError.response?.status ?? ''})`)
   }
-  return anyError.message || 'API 요청에 실패했습니다.'
+  return '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'
 }
 
 function showToast(message: string, tone: Toast['tone'] = 'success') {
@@ -400,37 +416,36 @@ async function loadHomeData() {
   const sort = homeSort.value
   const timeSlot = selectedHomeTimeSlot.value
   apiState.loading = true
+  homeLoad.loading = true
   try {
-    const [cards, markers] = await Promise.all([
-      spotApi.dashboard(exp, targetDate, sort, 6, geo.loc),
+    const [topCards, markers] = await Promise.all([
+      spotApi.dashboard(exp, targetDate, sort, 6, geo.loc, timeSlot),
       spotApi.markers(exp, targetDate, timeSlot),
     ])
+    // AI 추천이 아직 없는 날짜는 추천 목록이 비어 있으므로 지수 순으로 보여 준다.
+    const cards = topCards.length || sort !== 'ai' ? topCards : await spotApi.dashboard(exp, targetDate, 'index', 6, geo.loc, timeSlot)
+    const cardSpots = await normalizeSpotRows(cards, targetDate, timeSlot)
+    const mapRows = await homeMapRows(exp, targetDate, sort, markers, cards)
+    // 예보가 하나도 없는 날짜는 마커가 비어 있으므로 장소 목록으로 지도를 채운다.
+    const rows = mapRows.length ? mapRows : await spotApi.list(exp, targetDate, sort === 'ai' ? 'index' : sort, '', geo.loc, timeSlot)
     if (token !== homeLoadToken) return
-    if (cards.length) {
-      homeCards[exp] = await normalizeSpotRows(cards, exp, targetDate, timeSlot)
-      if (token !== homeLoadToken) return
-      syncFavoriteIds(homeCards[exp])
-    }
-    const mapRows = await homeMapRows(exp, targetDate, sort, markers, cards, timeSlot)
-    if (token !== homeLoadToken) return
-    if (mapRows.length) {
-      remoteSpots[exp] = mapRows.map((row) => normalizeSpot(row, fallbackFor(row, exp), timeSlot))
-    } else if (!remoteSpots[exp].length) {
-      const mapFallbackSort = exp === 'mudflat' && sort === 'ai' ? 'index' : sort
-      const rows = await spotApi.list(exp, targetDate, mapFallbackSort, '', geo.loc)
-      if (token !== homeLoadToken) return
-      if (rows.length) remoteSpots[exp] = rows.map((row) => normalizeSpot(row, fallbackFor(row, exp), timeSlot))
-    }
+    homeCards[exp] = cardSpots
+    syncFavoriteIds(cardSpots)
+    homeMarkers[exp] = rows.map((row) => normalizeSpot(row, undefined, timeSlot))
+    homeLoad.error = ''
     apiState.error = ''
   } catch (error) {
     if (token !== homeLoadToken) return
-    apiState.error = apiErrorMessage(error)
+    homeLoad.error = apiErrorMessage(error)
   } finally {
-    if (token === homeLoadToken) apiState.loading = false
+    if (token === homeLoadToken) {
+      apiState.loading = false
+      homeLoad.loading = false
+    }
   }
 }
 
-async function homeMapRows(exp: ExperienceKey, targetDate: string, sort: SortKey, markers: Record<string, unknown>[], cards: Record<string, unknown>[], timeSlot?: ApiTimeSlot) {
+async function homeMapRows(exp: ExperienceKey, targetDate: string, sort: SortKey, markers: Record<string, unknown>[], cards: Record<string, unknown>[]) {
   if (exp !== 'mudflat' || sort !== 'ai') return markers
   try {
     const rows = await spotApi.list(exp, targetDate, 'index', '', geo.loc)
@@ -445,26 +460,33 @@ async function loadAllData() {
 }
 
 async function loadSpotList(exp: ExperienceKey, targetDate: string, sort: SortKey, keyword = '', fallbackLimit?: number, timeSlot?: ApiTimeSlot) {
+  const token = ++allLoadToken
   apiState.loading = true
+  allLoad.loading = true
   try {
     const rows = fallbackLimit
-      ? await spotApi.dashboard(exp, targetDate, sort, fallbackLimit, geo.loc)
-      : await spotApi.list(exp, targetDate, sort, keyword, geo.loc)
-    const source = rows.length ? rows : await spotApi.dashboard(exp, targetDate, sort, fallbackLimit ?? 100, geo.loc)
-    if (source.length) {
-      remoteSpots[exp] = await normalizeSpotRows(source, exp, targetDate, timeSlot)
-      syncFavoriteIds(remoteSpots[exp])
-      apiState.error = ''
-    }
+      ? await spotApi.dashboard(exp, targetDate, sort, fallbackLimit, geo.loc, timeSlot)
+      : await spotApi.list(exp, targetDate, sort, keyword, geo.loc, timeSlot)
+    const source = rows.length ? rows : await spotApi.dashboard(exp, targetDate, sort, fallbackLimit ?? 100, geo.loc, timeSlot)
+    const spots = await normalizeSpotRows(source, targetDate, timeSlot)
+    if (token !== allLoadToken) return
+    remoteSpots[exp] = spots
+    syncFavoriteIds(spots)
+    allLoad.error = ''
+    apiState.error = ''
   } catch (error) {
-    apiState.error = apiErrorMessage(error)
+    if (token !== allLoadToken) return
+    allLoad.error = apiErrorMessage(error)
   } finally {
-    apiState.loading = false
+    if (token === allLoadToken) {
+      apiState.loading = false
+      allLoad.loading = false
+    }
   }
 }
 
-async function normalizeSpotRows(rows: Record<string, unknown>[], exp: ExperienceKey, targetDate: string, timeSlot?: ApiTimeSlot) {
-  const spots = rows.map((row) => normalizeSpot(row, fallbackFor(row, exp), timeSlot))
+async function normalizeSpotRows(rows: Record<string, unknown>[], targetDate: string, timeSlot?: ApiTimeSlot) {
+  const spots = rows.map((row) => normalizeSpot(row, undefined, timeSlot))
   const enriched = await Promise.all(
     spots.map(async (spot, index) => {
       if (rowHasPreviewMetrics(rows[index], spot.experience) || rowHasPreviewValues(rows[index], spot.experience)) return spot
@@ -546,25 +568,25 @@ function hasAny(flat: Record<string, unknown>, keys: string[]) {
 }
 
 async function loadSpotDetail(id: string) {
-  const fallback = getSpot(id)
+  const targetDate = spotTargetDate.value
+  const isCurrent = () => spotId.value === id && spotTargetDate.value === targetDate
+  if (remoteSpotDetails[id] && remoteSpotDetails[id].predcYmd !== targetDate) delete remoteSpotDetails[id]
   spotDetailLoading.value = true
   try {
-    const raw = await spotApi.detail(id, targetDateForSpot(id))
-    remoteSpotDetails[id] = normalizeSpot(raw, fallback, selectedSpotTimeSlot.value)
+    const raw = await spotApi.detail(id, targetDate)
+    if (!isCurrent()) return
+    // 앞서 받은 값으로 빈 곳을 채우면 다른 날짜의 지수가 섞이므로 응답만 쓴다.
+    remoteSpotDetails[id] = { ...normalizeSpot(raw, undefined, selectedSpotTimeSlot.value), predcYmd: targetDate }
     syncFavoriteIds([remoteSpotDetails[id]])
+    spotDetailError.value = ''
     apiState.error = ''
   } catch (error) {
-    apiState.error = apiErrorMessage(error)
+    // 404는 없는 장소라 다시 시도해도 같으므로 '찾을 수 없습니다' 화면에 맡긴다.
+    const notFound = (error as { response?: { status?: number } }).response?.status === 404
+    if (isCurrent()) spotDetailError.value = notFound ? '' : apiErrorMessage(error)
   } finally {
-    if (spotId.value === id) spotDetailLoading.value = false
+    if (isCurrent()) spotDetailLoading.value = false
   }
-}
-
-function targetDateForSpot(id: string) {
-  const remote = remoteSpotDetails[id]
-    ?? Object.values(homeCards).flat().find((spot) => spot.id === id)
-    ?? Object.values(remoteSpots).flat().find((spot) => spot.id === id)
-  return remote?.predcYmd || (page.value === 'all' ? listDate.value : selectedDate.value)
 }
 
 async function restoreSession() {
@@ -586,6 +608,14 @@ async function initializeSession() {
 
 async function completeOAuthLogin() {
   authMessage.value = ''
+  const oauthError = new URLSearchParams(window.location.search).get('error')
+  if (oauthError !== null) {
+    // 실패했는데 토큰을 갱신하면 남아 있던 쿠키의 이전 계정으로 로그인된다.
+    authMessage.value = OAUTH_ERROR_MESSAGES[oauthError] ?? OAUTH_ERROR_MESSAGES.failed
+    history.replaceState(null, '', '/auth')
+    applyRoute()
+    return
+  }
   try {
     const result = await authApi.refresh()
     applyUser(result.user, result.accessToken)
@@ -670,6 +700,7 @@ function regionRoot(region: string) {
 }
 
 function summary(spot: Spot) {
+  if (!hasForecast(spot)) return { primary: '예보 없음', secondary: '선택한 날짜의 예보가 없습니다' }
   switch (spot.experience) {
     case 'travel':
       return { primary: `${spot.avgWtem}° · 파고 ${spot.avgWvhgt}m`, secondary: `${spot.weather} · ${spot.tdlvHrCn}` }
@@ -687,6 +718,7 @@ function summary(spot: Spot) {
 }
 
 function analysisSummary(spot: Spot) {
+  if (!hasForecast(spot)) return '선택한 날짜에는 이 스팟의 예보가 없습니다.'
   return `현재 ${spot.name}의 ${EXPERIENCE_LABELS[spot.experience]} 지수는 ${spot.totalIndex} 입니다. 실시간 KHOA 기상·해양 데이터를 기반으로 산출되었으며, 시간대별 변화에 따라 조건이 달라질 수 있습니다.`
 }
 
@@ -698,6 +730,11 @@ function aiRecommendationReason(spot: Spot) {
 function cardAiReason(spot: Spot) {
   const reason = spot.aiReason?.trim()
   return reason && reason !== '-' ? reason : ''
+}
+
+// 예보가 없으면 수치가 0으로 채워져 있어 실제 측정값처럼 보인다.
+function forecastValues(spot: Spot, fields: string[][]) {
+  return hasForecast(spot) ? fields : fields.map(([label]) => [label, '-'])
 }
 
 function highlight(spot: Spot) {
@@ -856,6 +893,7 @@ function markerColor(label: IndexLabel) {
   const level = INDEX_LEVEL[label]
   if (level >= 4) return '#3b82f6'
   if (level === 3) return '#f59e0b'
+  if (level === 0) return '#94a3b8'
   return '#ef4444'
 }
 
@@ -866,41 +904,7 @@ function distanceLabel(spot: Spot) {
 
 function loadCommunity() {
   const raw = localStorage.getItem('marinepro-community')
-  if (raw) {
-    community.value = JSON.parse(raw).map(normalizeStoredPost)
-    return
-  }
-  community.value = [
-    {
-      id: 'seed-1',
-      spotId: 'travel-jejube',
-      title: '오전 산책 코스가 좋았습니다',
-      content: '바람이 약하고 파고가 낮아 해안도로 이동이 편했습니다.',
-      imageUrl: null,
-      imageUrls: [],
-      createdAt: new Date().toISOString(),
-      author: '익명',
-      likeCount: 0,
-      liked: false,
-      commentCount: 0,
-      comments: [],
-    },
-    {
-      id: 'seed-2',
-      spotId: 'surf-ingu',
-      title: '중급자 연습에 적당한 파도',
-      content: '주기가 안정적이라 오전 타임이 특히 괜찮았습니다.',
-      imageUrl: null,
-      imageUrls: [],
-      createdAt: new Date().toISOString(),
-      author: '익명',
-      likeCount: 0,
-      liked: false,
-      commentCount: 0,
-      comments: [],
-    },
-  ]
-  saveCommunity()
+  if (raw) community.value = JSON.parse(raw).map(normalizeStoredPost)
 }
 
 function normalizeStoredPost(post: CommunityPost): CommunityPost {
@@ -960,10 +964,7 @@ async function loadFavoriteSpots() {
   if (!user.loggedIn) return
   try {
     const rows = await userApi.favoriteSpots(listDate.value)
-    favoriteSpots.value = rows.map((row) => {
-      const exp = String(row.experience) === 'seaTravel' ? 'travel' : String(row.experience)
-      return normalizeSpot(row, fallbackFor(row, VALID_EXP.includes(exp as ExperienceKey) ? (exp as ExperienceKey) : 'travel'))
-    })
+    favoriteSpots.value = rows.map((row) => normalizeSpot(row))
     favoriteIds.value = new Set([...favoriteIds.value, ...favoriteSpots.value.map((spot) => spot.id)])
     apiState.error = ''
   } catch (error) {
@@ -996,7 +997,8 @@ function saveCommunity() {
 }
 
 async function submitPost() {
-  if (!currentSpot.value || !postForm.title.trim() || !postForm.content.trim()) return
+  const spot = currentSpot.value
+  if (!spot || !postForm.title.trim() || !postForm.content.trim()) return
   let imageUrls = postForm.imageUrl.trim() ? [postForm.imageUrl.trim()] : []
   if (postImageFiles.value.length) {
     try {
@@ -1004,6 +1006,8 @@ async function submitPost() {
       apiState.error = ''
     } catch (error) {
       apiState.error = apiErrorMessage(error)
+      showToast(`사진을 올리지 못해 게시글을 등록하지 않았습니다. ${apiState.error}`, 'error')
+      return
     }
   }
   const draft = {
@@ -1013,33 +1017,23 @@ async function submitPost() {
     imageUrls,
   }
   try {
-    const created = await postApi.create(currentSpot.value.id, draft)
+    const created = await postApi.create(spot.id, draft)
     community.value.unshift(mapPost({
       ...draft,
       ...created,
-      spotId: created.spotId ?? currentSpot.value.id,
+      spotId: created.spotId ?? spot.id,
       writer: created.writer ?? {
         userId: user.id,
         email: user.email,
         nickname: user.name,
         profileImageUrl: user.avatarUrl,
       },
-    }, currentSpot.value.id))
+    }, spot.id))
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    community.value.unshift({
-      id: crypto.randomUUID(),
-      spotId: currentSpot.value.id,
-      ...draft,
-      createdAt: new Date().toISOString(),
-      author: user.name,
-      authorEmail: user.email,
-      likeCount: 0,
-      liked: false,
-      commentCount: 0,
-      comments: [],
-    })
+    showToast(`게시글을 등록하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   postForm.title = ''
   postForm.content = ''
@@ -1047,20 +1041,21 @@ async function submitPost() {
   postImageFiles.value = []
   if (postImageInput.value) postImageInput.value.value = ''
   saveCommunity()
+  showToast('게시글이 등록되었습니다.')
 }
 
 async function deletePost(id: string) {
-  let deleteFailed = false
   try {
     await postApi.delete(id)
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    deleteFailed = true
+    showToast(`게시글을 삭제하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   community.value = community.value.filter((post) => post.id !== id)
   saveCommunity()
-  showToast(deleteFailed ? `로컬에서 삭제했습니다. API 오류 · ${apiState.error}` : '게시글이 삭제되었습니다.', deleteFailed ? 'error' : 'success')
+  showToast('게시글이 삭제되었습니다.')
 }
 
 async function submitComment(post: CommunityPost) {
@@ -1072,12 +1067,8 @@ async function submitComment(post: CommunityPost) {
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    post.comments.push({
-      id: crypto.randomUUID(),
-      content: draft.slice(0, 1000),
-      createdAt: new Date().toISOString(),
-      author: user.name,
-    })
+    showToast(`댓글을 등록하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   commentDrafts[post.id] = ''
   post.commentCount = post.comments.length
@@ -1107,33 +1098,33 @@ async function toggleLike(post: CommunityPost) {
   saveCommunity()
 }
 
-async function editPost(post: CommunityPost) {
-  const title = window.prompt('수정할 제목을 입력하세요.', post.title)?.trim()
+// 수정에 실패하면 화면의 글은 그대로 두고, 입력한 내용을 채운 입력창을 다시 연다.
+async function editPost(post: CommunityPost, draft = { title: post.title, content: post.content }, notice = '') {
+  const title = window.prompt(`${notice}수정할 제목을 입력하세요.`, draft.title)?.trim()
   if (!title) return
-  const content = window.prompt('수정할 내용을 입력하세요.', post.content)?.trim()
+  const content = window.prompt(`${notice}수정할 내용을 입력하세요.`, draft.content)?.trim()
   if (!content) return
   try {
     const updated = await postApi.update(post.id, { title, content, imageUrls: post.imageUrls })
     Object.assign(post, mapPost(updated, post.spotId))
     apiState.error = ''
   } catch (error) {
-    post.title = title
-    post.content = content
     apiState.error = apiErrorMessage(error)
+    return editPost(post, { title, content }, `수정하지 못했습니다. ${apiState.error}\n`)
   }
   saveCommunity()
   showToast('게시글이 수정되었습니다.')
 }
 
-async function editComment(comment: CommunityComment) {
-  const content = window.prompt('수정할 댓글을 입력하세요.', comment.content)?.trim()
+async function editComment(comment: CommunityComment, draft = comment.content, notice = '') {
+  const content = window.prompt(`${notice}수정할 댓글을 입력하세요.`, draft)?.trim()
   if (!content) return
   try {
     Object.assign(comment, mapComment(await postApi.updateComment(comment.id, { content })))
     apiState.error = ''
   } catch (error) {
-    comment.content = content
     apiState.error = apiErrorMessage(error)
+    return editComment(comment, content, `수정하지 못했습니다. ${apiState.error}\n`)
   }
   saveCommunity()
   showToast('댓글이 수정되었습니다.')
@@ -1145,6 +1136,8 @@ async function deleteComment(post: CommunityPost, commentId: string) {
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    showToast(`댓글을 삭제하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
   post.comments = post.comments.filter((comment) => comment.id !== commentId)
   post.commentCount = post.comments.length
@@ -1291,8 +1284,8 @@ async function submitAuth() {
     authMessage.value = '올바른 이메일을 입력하세요.'
     return
   }
-  if (password.length < 6) {
-    authMessage.value = '비밀번호는 6자 이상이어야 합니다.'
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    authMessage.value = `비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`
     return
   }
   if (authMode.value === 'signup' && !displayName) {
@@ -1340,18 +1333,15 @@ async function saveProfile() {
     applyUser({ ...updated, email: updated.email ?? user.email, nickname: updated.nickname ?? name.slice(0, 40) })
     apiState.error = ''
     showToast('닉네임이 성공적으로 변경되었습니다.')
-    return
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    showToast(`닉네임을 변경하지 못했습니다. ${apiState.error}`, 'error')
   }
-  user.name = name.slice(0, 40)
-  saveUser()
-  showToast('닉네임이 성공적으로 변경되었습니다.')
 }
 
 async function changePassword() {
-  if (settingsForm.newPassword.length < 6) {
-    showToast('비밀번호는 6자 이상이어야 합니다.', 'error')
+  if (settingsForm.newPassword.length < MIN_PASSWORD_LENGTH) {
+    showToast(`비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`, 'error')
     return
   }
   if (settingsForm.newPassword !== settingsForm.confirmPassword) {
@@ -1613,9 +1603,10 @@ function titleForPage() {
           <h2>스팟 지도</h2>
           <p>마커를 클릭하면 상세 정보로 이동합니다.</p>
         </div>
-        <div class="legend"><span class="good"></span>좋음 <span class="warn"></span>보통 <span class="bad"></span>나쁨</div>
+        <div class="legend"><span class="good"></span>좋음 <span class="warn"></span>보통 <span class="bad"></span>나쁨 <span class="none"></span>예보 없음</div>
       </section>
-      <LeafletMap :spots="homeMapSpots" :height="420" :highlight-id="hoveredHomeSpotId" weather-controls @navigate="(id) => navigate(`/spot/${id}`)" />
+      <LoadError v-if="homeLoad.error" :message="homeLoad.error" :loading="homeLoad.loading" @retry="loadHomeData" />
+      <LeafletMap v-else :spots="homeMapSpots" :height="420" :highlight-id="hoveredHomeSpotId" weather-controls @navigate="(id) => navigate(`/spot/${id}`)" />
 
       <section class="list-head">
         <div>
@@ -1640,6 +1631,7 @@ function titleForPage() {
         </div>
       </section>
 
+      <div v-if="!homePreview.length && !homeLoad.error" class="empty">{{ homeLoad.loading ? '스팟을 불러오는 중입니다.' : '표시할 스팟이 없습니다.' }}</div>
       <div class="spot-grid">
         <article
           v-for="(spot, index) in homePreview"
@@ -1666,14 +1658,14 @@ function titleForPage() {
           </div>
           <div class="highlight">
             <span>{{ highlight(spot).label }}</span>
-            <strong>{{ highlight(spot).value }}</strong>
+            <strong>{{ hasForecast(spot) ? highlight(spot).value : '-' }}</strong>
           </div>
           <div v-if="cardAiReason(spot)" class="ai-card-reason">
             <span>AI 추천</span>
             <p>{{ cardAiReason(spot) }}</p>
           </div>
           <div class="stats-grid">
-            <div v-for="[label, value] in statsForCard(spot)" :key="label">
+            <div v-for="[label, value] in forecastValues(spot, statsForCard(spot))" :key="label">
               <span>{{ label }}</span>
               <strong>{{ value }}</strong>
             </div>
@@ -1711,7 +1703,7 @@ function titleForPage() {
             <small>{{ topSpot.region }}</small>
             <strong>{{ topSpot.name }}</strong>
             <p>{{ summary(topSpot).primary }} · {{ summary(topSpot).secondary }}</p>
-            <em>지수 {{ topSpot.totalIndex }}</em>
+            <em>{{ hasForecast(topSpot) ? `지수 ${topSpot.totalIndex}` : '예보 없음' }}</em>
           </button>
 
           <div class="all-layout">
@@ -1765,7 +1757,8 @@ function titleForPage() {
                 <button v-if="allQuery" type="button" @click="allQuery = ''; onAllQueryInput()">"{{ allQuery }}" x</button>
               </div>
               <div class="result-head"><span>{{ sortedAll.length }}개 결과</span><span>{{ SORT_LABELS[allSort] }}</span></div>
-              <div v-if="!sortedAll.length" class="empty">일치하는 스팟이 없습니다.</div>
+              <LoadError v-if="allLoad.error" :message="allLoad.error" :loading="allLoad.loading" @retry="loadAllData" />
+              <div v-else-if="!sortedAll.length" class="empty">{{ allLoad.loading ? '스팟을 불러오는 중입니다.' : '일치하는 스팟이 없습니다.' }}</div>
               <ul v-else class="spot-rows">
                 <li v-for="(spot, index) in sortedAll" :key="spot.id" :style="{ animationDelay: `${Math.min(index * 24, 180)}ms` }">
                   <button type="button" @click="navigate(`/spot/${spot.id}`)">
@@ -1773,7 +1766,7 @@ function titleForPage() {
                     <span class="row-name"><small>{{ spot.region }}</small><strong>{{ spot.name }}</strong></span>
                     <span class="row-summary"><strong>{{ summary(spot).primary }}</strong><small>{{ summary(spot).secondary }}</small></span>
                     <span class="row-community">글 {{ counts[spot.id] ?? 0 }}<template v-if="allSort === 'distance' && geo.loc"> · {{ distanceLabel(spot) }}</template></span>
-                    <span class="meter" :aria-label="`지수 ${spot.totalIndex}, ${INDEX_LEVEL[spot.totalIndex]}단계`">
+                    <span class="meter" :aria-label="hasForecast(spot) ? `지수 ${spot.totalIndex}, ${INDEX_LEVEL[spot.totalIndex]}단계` : '예보 없음'">
                       <small>{{ spot.totalIndex }}</small>
                       <span class="meter-bars" aria-hidden="true">
                         <i
@@ -1821,11 +1814,12 @@ function titleForPage() {
               <path d="m12 2.8 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.8Z" />
             </svg>
           </button>
-          <span class="big-chip" :class="indexTone(currentSpot.totalIndex).chip">{{ EXPERIENCE_LABELS[currentSpot.experience] }}지수 · {{ currentSpot.totalIndex }}</span>
+          <span v-if="!spotDetailError" class="big-chip" :class="indexTone(currentSpot.totalIndex).chip">{{ EXPERIENCE_LABELS[currentSpot.experience] }}지수 · {{ currentSpot.totalIndex }}</span>
         </div>
       </section>
-      <section class="field-grid">
-        <div v-for="[label, value] in detailFields(currentSpot)" :key="label">
+      <LoadError v-if="spotDetailError" :message="spotDetailError" :loading="spotDetailLoading" @retry="loadSpotDetail(spotId)" />
+      <section v-if="!spotDetailError" class="field-grid">
+        <div v-for="[label, value] in forecastValues(currentSpot, detailFields(currentSpot))" :key="label">
           <span class="field-label">
             {{ label }}
             <button class="help-tip" type="button" :aria-label="`${label} 설명`">
@@ -1839,7 +1833,7 @@ function titleForPage() {
           <strong>{{ value }}</strong>
         </div>
       </section>
-      <section class="analysis">
+      <section v-if="!spotDetailError" class="analysis">
         <h2>분석 요약</h2>
         <p>{{ analysisSummary(currentSpot) }}</p>
         <p v-if="aiRecommendationReason(currentSpot)" class="ai-reason">{{ aiRecommendationReason(currentSpot) }}</p>
@@ -1997,6 +1991,12 @@ function titleForPage() {
           </div>
         </article>
       </section>
+    </main>
+
+    <main v-else-if="page === 'spot' && (spotDetailLoading || spotDetailError)" class="page detail-page">
+      <button class="back-link" type="button" @click="navigate('/')">← 대시보드</button>
+      <LoadError v-if="spotDetailError" :message="spotDetailError" :loading="spotDetailLoading" @retry="loadSpotDetail(spotId)" />
+      <div v-else class="empty">스팟을 불러오는 중입니다.</div>
     </main>
 
     <main v-else-if="page === 'auth'" class="page account-page">
