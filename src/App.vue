@@ -83,6 +83,7 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   email_exists: '다른 로그인 방법으로 이미 가입된 이메일입니다. 처음 가입한 방법으로 로그인해 주세요.',
   failed: '소셜 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.',
 }
+const PROVIDER_LABELS: Record<string, string> = { GOOGLE: 'Google', KAKAO: '카카오', NAVER: '네이버' }
 
 const page = ref<Page>('home')
 const spotId = ref('')
@@ -113,7 +114,12 @@ const user = reactive({
   email: 'demo@marinepro.kr',
   avatarUrl: '',
   createdAt: '',
+  // LOCAL 이면 이메일 가입, 그 밖에는 소셜 로그인. 모르면 빈 값이다.
+  provider: '',
 })
+// 소셜 로그인 계정은 비밀번호가 없어 비밀번호를 물으면 아무 글자나 넣어야 넘어갈 수 있다.
+const isSocialAccount = computed(() => user.provider !== '' && user.provider !== 'LOCAL')
+const providerLabel = computed(() => PROVIDER_LABELS[user.provider] ?? user.provider)
 const community = ref<CommunityPost[]>([])
 const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
@@ -620,6 +626,9 @@ async function completeOAuthLogin() {
   try {
     const result = await authApi.refresh()
     applyUser(result.user, result.accessToken)
+    // 갱신 응답에는 로그인 방식이 없어, 비밀번호를 물을지 정하려고 프로필을 한 번 더 받는다.
+    const profile = await userApi.me().catch(() => null)
+    if (profile) applyUser(profile)
     history.replaceState(null, '', '/')
     applyRoute()
     showToast('소셜 로그인이 완료되었습니다.')
@@ -1254,6 +1263,7 @@ function loadUser() {
     user.email = saved.email || user.email
     user.avatarUrl = normalizeProfileImageUrl(saved.avatarUrl)
     user.createdAt = saved.createdAt || ''
+    user.provider = saved.provider || ''
     settingsForm.displayName = user.name
   } catch {
     localStorage.removeItem('marinepro-user')
@@ -1272,6 +1282,7 @@ function applyUser(apiUser: ApiUser, accessToken?: string) {
   user.name = apiUser.nickname
   user.avatarUrl = normalizeProfileImageUrl(apiUser.profileImageUrl)
   user.createdAt = apiUser.createdAt || user.createdAt || new Date().toISOString()
+  user.provider = apiUser.provider ?? ''
   settingsForm.displayName = user.name
   saveUser()
 }
@@ -1298,7 +1309,7 @@ async function submitAuth() {
     const result = authMode.value === 'signup'
       ? await authApi.signup({ email, password, nickname: displayName.slice(0, 40) })
       : await authApi.login({ email, password })
-    applyUser(result.user, result.accessToken)
+    applyUser({ ...result.user, provider: 'LOCAL' }, result.accessToken)
     authForm.password = ''
     navigate('/')
   } catch (error) {
@@ -1371,12 +1382,12 @@ async function changePassword() {
 
 async function deleteAccount() {
   if (settingsForm.deleteText.trim() !== '회원탈퇴') return
-  if (!settingsForm.deletePassword) {
+  if (!isSocialAccount.value && !settingsForm.deletePassword) {
     showToast('회원 탈퇴를 위해 현재 비밀번호를 입력하세요.', 'error')
     return
   }
   try {
-    await userApi.deleteMe({ password: settingsForm.deletePassword })
+    await userApi.deleteMe(isSocialAccount.value ? {} : { password: settingsForm.deletePassword })
     apiState.error = ''
   } catch (error) {
     showToast(apiErrorMessage(error), 'error')
@@ -1392,6 +1403,7 @@ async function deleteAccount() {
   user.email = 'demo@marinepro.kr'
   user.avatarUrl = ''
   user.createdAt = ''
+  user.provider = ''
   settingsForm.deletePassword = ''
   settingsForm.deleteText = ''
   showToast('회원탈퇴가 완료되었습니다.')
@@ -2172,7 +2184,8 @@ function titleForPage() {
 
         <section class="settings-card">
           <h2>비밀번호 변경</h2>
-          <form class="account-form" @submit.prevent="changePassword">
+          <p v-if="isSocialAccount">{{ providerLabel }} 계정으로 로그인해서 비밀번호가 없습니다. 비밀번호는 {{ providerLabel }}에서 관리합니다.</p>
+          <form v-else class="account-form" @submit.prevent="changePassword">
             <label>
               <span>현재 비밀번호</span>
               <input v-model="settingsForm.currentPassword" type="password" autocomplete="current-password" />
@@ -2187,7 +2200,7 @@ function titleForPage() {
             </label>
             <button class="btn primary" type="submit">비밀번호 변경</button>
           </form>
-          <p class="hint">비밀번호를 바꾸면 다른 기기에서는 다시 로그인해야 합니다. 소셜 로그인으로 가입한 계정은 비밀번호가 없어 바꿀 수 없습니다.</p>
+          <p v-if="!isSocialAccount" class="hint">비밀번호를 바꾸면 다른 기기에서는 다시 로그인해야 합니다.</p>
         </section>
 
         <section class="settings-card">
@@ -2201,7 +2214,7 @@ function titleForPage() {
         <section class="settings-card danger-card">
           <h2>회원탈퇴</h2>
           <p>탈퇴 시 작성하신 글, 댓글, 프로필 이미지를 포함한 모든 데이터가 삭제되며 복구할 수 없습니다.</p>
-          <label class="delete-confirm">
+          <label v-if="!isSocialAccount" class="delete-confirm">
             <span>현재 비밀번호</span>
             <input v-model="settingsForm.deletePassword" type="password" autocomplete="current-password" placeholder="현재 비밀번호" />
           </label>
@@ -2209,7 +2222,7 @@ function titleForPage() {
             <span>계속하려면 “회원탈퇴”를 입력하세요.</span>
             <input v-model="settingsForm.deleteText" placeholder="회원탈퇴" />
           </label>
-          <button class="btn danger" type="button" :disabled="!settingsForm.deletePassword || settingsForm.deleteText.trim() !== '회원탈퇴'" @click="deleteAccount">탈퇴하기</button>
+          <button class="btn danger" type="button" :disabled="(!isSocialAccount && !settingsForm.deletePassword) || settingsForm.deleteText.trim() !== '회원탈퇴'" @click="deleteAccount">탈퇴하기</button>
         </section>
       </section>
     </main>
