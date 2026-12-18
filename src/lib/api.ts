@@ -257,8 +257,12 @@ export const userApi = {
     });
     return unwrap<{ profileImageUrl?: string }>(data);
   },
-  async changePassword(body: { newPassword: string; newPasswordConfirm: string }) {
-    await apiClient.patch("/users/me/password", body);
+  // 서버가 다른 기기의 로그인을 끊으므로, 이 기기는 응답으로 받은 새 토큰으로 로그인을 이어 간다.
+  async changePassword(body: { currentPassword: string; newPassword: string; newPasswordConfirm: string }) {
+    const { data } = await apiClient.patch("/users/me/password", body);
+    const response = unwrap<AuthResponse>(data);
+    setAccessToken(response.accessToken);
+    return response;
   },
   async posts() {
     const { data } = await apiClient.get("/users/me/posts", { params: { page: 1, pageSize: 50 } });

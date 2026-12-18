@@ -948,7 +948,7 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"newPassword\": \"newPassword1234\",\n  \"newPasswordConfirm\": \"newPassword1234\"\n}",
+              "raw": "{\n  \"currentPassword\": \"password1234\",\n  \"newPassword\": \"newPassword1234\",\n  \"newPasswordConfirm\": \"newPassword1234\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -966,7 +966,7 @@
                 "password"
               ]
             },
-            "description": "로그인한 사용자의 비밀번호를 변경합니다.\n\n마이페이지 비밀번호 변경 화면에서 사용합니다.\n\n## Authorization\n\nBearer Token 필요\n\n## Request Body\n\n- newPassword: 새 비밀번호\n    \n- newPasswordConfirm: 새 비밀번호 확인\n    \n\n## 제한\n\n일반 이메일 가입자만 비밀번호를 변경할 수 있습니다.  \n소셜 로그인 계정은 비밀번호가 없으므로 변경할 수 없습니다.\n\n## Response\n\n성공 시 별도 응답 Body 없이 처리됩니다.\n\n## Error\n\n- 400 Bad Request: 새 비밀번호와 확인 값이 일치하지 않거나, 소셜 로그인 계정인 경우\n    \n- 401 Unauthorized: 로그인하지 않았거나 accessToken이 유효하지 않음"
+            "description": "로그인한 사용자의 비밀번호를 변경합니다.\n\n마이페이지 비밀번호 변경 화면에서 사용합니다.\n\n## Authorization\n\nBearer Token 필요\n\n## Request Body\n\n- currentPassword: 현재 비밀번호\n    \n- newPassword: 새 비밀번호\n    \n- newPasswordConfirm: 새 비밀번호 확인\n    \n\n## 제한\n\n일반 이메일 가입자만 비밀번호를 변경할 수 있습니다.  \n소셜 로그인 계정은 비밀번호가 없으므로 변경할 수 없습니다.\n\n## Response\n\n모든 기기의 refreshToken을 무효화하고, 요청한 기기에 새 accessToken(Body)과 refreshToken(HttpOnly 쿠키)을 내려 줍니다.  \n다른 기기는 가지고 있던 accessToken이 만료되면 다시 로그인해야 합니다.\n\n## Error\n\n- 400 Bad Request: 현재 비밀번호가 없거나 틀린 경우, 새 비밀번호와 확인 값이 일치하지 않거나, 소셜 로그인 계정인 경우\n    \n- 401 Unauthorized: 로그인하지 않았거나 accessToken이 유효하지 않음"
           },
           "response": []
         },
