@@ -272,7 +272,7 @@ export const userApi = {
     const { data } = await apiClient.get("/users/me/favorite-spots", { params: { page: 1, pageSize: 50, targetDate } });
     return extractList<Record<string, unknown>>(data);
   },
-  async deleteMe(body: { password: string }) {
+  async deleteMe(body: { password?: string }) {
     await apiClient.delete("/users/me", { data: body });
     clearAccessToken();
   },
