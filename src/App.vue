@@ -179,6 +179,7 @@ const homeCards = reactive<Record<ExperienceKey, Spot[]>>({
 const remoteSpotDetails = reactive<Record<string, Spot>>({})
 const settingsForm = reactive({
   displayName: '',
+  currentPassword: '',
   newPassword: '',
   confirmPassword: '',
   deletePassword: '',
@@ -1340,6 +1341,10 @@ async function saveProfile() {
 }
 
 async function changePassword() {
+  if (!settingsForm.currentPassword) {
+    showToast('현재 비밀번호를 입력해 주세요.', 'error')
+    return
+  }
   if (settingsForm.newPassword.length < MIN_PASSWORD_LENGTH) {
     showToast(`비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`, 'error')
     return
@@ -1350,13 +1355,15 @@ async function changePassword() {
   }
   try {
     await userApi.changePassword({
+      currentPassword: settingsForm.currentPassword,
       newPassword: settingsForm.newPassword,
       newPasswordConfirm: settingsForm.confirmPassword,
     })
     apiState.error = ''
+    settingsForm.currentPassword = ''
     settingsForm.newPassword = ''
     settingsForm.confirmPassword = ''
-    showToast('비밀번호가 성공적으로 변경되었습니다.')
+    showToast('비밀번호를 변경했습니다. 다른 기기에서는 다시 로그인해야 합니다.')
   } catch (error) {
     showToast(apiErrorMessage(error), 'error')
   }
@@ -2167,6 +2174,10 @@ function titleForPage() {
           <h2>비밀번호 변경</h2>
           <form class="account-form" @submit.prevent="changePassword">
             <label>
+              <span>현재 비밀번호</span>
+              <input v-model="settingsForm.currentPassword" type="password" autocomplete="current-password" />
+            </label>
+            <label>
               <span>새 비밀번호</span>
               <input v-model="settingsForm.newPassword" type="password" autocomplete="new-password" />
             </label>
@@ -2176,7 +2187,7 @@ function titleForPage() {
             </label>
             <button class="btn primary" type="submit">비밀번호 변경</button>
           </form>
-          <p class="hint">Google 등 소셜 로그인 계정은 비밀번호 변경이 적용되지 않을 수 있습니다.</p>
+          <p class="hint">비밀번호를 바꾸면 다른 기기에서는 다시 로그인해야 합니다. 소셜 로그인으로 가입한 계정은 비밀번호가 없어 바꿀 수 없습니다.</p>
         </section>
 
         <section class="settings-card">
