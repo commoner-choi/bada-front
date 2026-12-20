@@ -12,6 +12,7 @@ import {
 } from './lib/marine-data'
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
 import { loginPathFor, safeNextPath } from './lib/navigation'
+import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import {
   SORT_LABELS,
   filterByQuery,
@@ -33,36 +34,12 @@ import {
   spotApi,
   userApi,
   type ApiTimeSlot,
-  type ApiComment,
-  type ApiPost,
   type ApiUser,
 } from './lib/api'
 import LeafletMap from './components/LeafletMap.vue'
 import LoadError from './components/LoadError.vue'
 
 type Page = 'home' | 'all' | 'spot' | 'auth' | 'me' | 'settings'
-type CommunityPost = {
-  id: string
-  spotId: string
-  title: string
-  content: string
-  imageUrl: string | null
-  imageUrls: string[]
-  createdAt: string
-  author: string
-  authorId?: string
-  authorEmail?: string
-  likeCount: number
-  liked: boolean
-  commentCount: number
-  comments: CommunityComment[]
-}
-type CommunityComment = {
-  id: string
-  content: string
-  createdAt: string
-  author: string
-}
 type Toast = {
   show: boolean
   message: string
@@ -127,6 +104,10 @@ const user = reactive({
 const isSocialAccount = computed(() => user.provider !== '' && user.provider !== 'LOCAL')
 const providerLabel = computed(() => PROVIDER_LABELS[user.provider] ?? user.provider)
 const community = ref<CommunityPost[]>([])
+// 장소 화면에서 글 목록을 받으며 알게 된 장소별 전체 글 수. 장소 목록의 글 수보다 새것이다.
+const spotPostTotals = reactive<Record<string, number>>({})
+const myPostList = ref<CommunityPost[]>([])
+const myPostTotal = ref(0)
 const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
 const postImageInput = ref<HTMLInputElement | null>(null)
@@ -199,20 +180,9 @@ const settingsForm = reactive({
 })
 
 const dateOptions = computed(() => getDateOptions())
-const counts = computed<Record<string, number>>(() => {
-  const acc: Record<string, number> = {}
-  for (const spot of Object.values(remoteSpots).flat()) {
-    if (spot.postCount != null) acc[spot.id] = spot.postCount
-  }
-  for (const spot of Object.values(homeCards).flat()) {
-    if (spot.postCount != null) acc[spot.id] = spot.postCount
-  }
-  for (const spot of favoriteSpots.value) {
-    if (spot.postCount != null) acc[spot.id] = spot.postCount
-  }
-  for (const post of community.value) acc[post.spotId] = (acc[post.spotId] ?? 0) + 1
-  return acc
-})
+const counts = computed<Record<string, number>>(() =>
+  spotPostCounts([...Object.values(remoteSpots), ...Object.values(homeCards), favoriteSpots.value], spotPostTotals),
+)
 
 // 불러오지 못했을 때 앞서 받은 값을 보여 주면 다른 날짜의 지수가 지금 고른 날짜의 것처럼 보인다.
 const homeSpots = computed(() => (homeLoad.error ? [] : homeMarkers[homeExperience.value]))
@@ -252,15 +222,14 @@ const currentSpot = computed(() => getSpot(spotId.value))
 const spotTimeSlotSelectable = computed(() => isTimeSlotSelectable(spotTargetDate.value))
 const selectedSpotTimeSlot = computed(() => (spotTimeSlotSelectable.value ? spotTimeSlot.value : undefined))
 const spotPosts = computed(() => community.value.filter((post) => post.spotId === spotId.value))
-const myPosts = computed(() =>
-  community.value.filter((post) => canManagePost(post)),
-)
+const myPosts = computed(() => myPostList.value)
 
 onSessionExpired(handleSessionExpired)
 
 onMounted(() => {
   loadUser()
-  loadCommunity()
+  // 예전 화면은 글과 댓글을 이 기기에 저장해 두고 다시 보여 줬다. 남은 것을 지운다.
+  localStorage.removeItem('marinepro-community')
   applyRoute()
   window.addEventListener('popstate', applyRoute)
   void initializeSession()
@@ -638,6 +607,10 @@ function resetSession() {
   user.provider = ''
   favoriteIds.value = new Set()
   favoriteSpots.value = []
+  myPostList.value = []
+  myPostTotal.value = 0
+  // 글은 누구나 볼 수 있어 남기지만, 좋아요 표시는 이전 계정의 것이다.
+  for (const post of community.value) post.liked = false
   for (const key of Object.keys(commentDrafts)) delete commentDrafts[key]
   chatMessages.value = [{ id: ++chatMessageId, role: 'assistant', content: INITIAL_CHAT_MESSAGE, createdAt: new Date().toISOString() }]
   settingsForm.displayName = ''
@@ -979,45 +952,25 @@ function distanceLabel(spot: Spot) {
   return `${(Math.round(haversine(geo.loc, { lat: spot.lat, lon: spot.lot }) * 10) / 10).toFixed(1)} km`
 }
 
-function loadCommunity() {
-  const raw = localStorage.getItem('marinepro-community')
-  if (raw) community.value = JSON.parse(raw).map(normalizeStoredPost)
-}
 
-function normalizeStoredPost(post: CommunityPost): CommunityPost {
-  const comments = post.comments ?? []
-  return {
-    ...post,
-    commentCount: post.commentCount ?? comments.length,
-    comments,
-  }
-}
 
 async function loadPosts(targetSpotId: string) {
   try {
-    const posts = await postApi.list(targetSpotId)
-    const detailed = await Promise.allSettled(
-      posts.map(async (post) => {
-        const summary = mapPost(post, targetSpotId)
-        const detail = await postApi.detail(summary.id)
-        return { ...post, ...detail, spotId: detail.spotId ?? post.spotId ?? targetSpotId }
-      }),
-    )
-    const existingById = new Map(community.value.map((post) => [post.id, post]))
-    const mapped = posts.map((post, index) => {
-      const source = detailed[index].status === 'fulfilled' ? detailed[index].value : post
-      const mappedPost = mapPost(source, targetSpotId)
-      const existing = existingById.get(mappedPost.id)
-      return {
-        ...mappedPost,
-        comments: mappedPost.comments.length ? mappedPost.comments : existing?.comments ?? [],
-      }
+    // 목록 응답에 본문 전체와 사진 전부가 있어 글마다 상세를 다시 부르지 않는다.
+    const { items, totalCount } = await postApi.list(targetSpotId)
+    const openComments = new Map(community.value.filter((post) => post.id === openPostId.value).map((post) => [post.id, post.comments]))
+    const mapped = items.map((post) => {
+      const mappedPost = mapPost(post, targetSpotId)
+      return { ...mappedPost, comments: openComments.get(mappedPost.id) ?? [] }
     })
     community.value = [
       ...community.value.filter((post) => post.spotId !== targetSpotId),
       ...mapped,
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    saveCommunity()
+    if (totalCount != null) spotPostTotals[targetSpotId] = totalCount
+    // 펼쳐 둔 글의 댓글은 다시 받는다. 다른 사람이 단 댓글이 보이게 한다.
+    const open = community.value.find((post) => post.id === openPostId.value && post.spotId === targetSpotId)
+    if (open) void loadComments(open)
   } catch (error) {
     apiState.error = apiErrorMessage(error)
   }
@@ -1026,11 +979,9 @@ async function loadPosts(targetSpotId: string) {
 async function loadMyPosts() {
   if (!user.loggedIn) return
   try {
-    const posts = await userApi.posts()
-    const mapped = posts.map((post) => mapPost(post, String(post.spotId ?? '')))
-    const ids = new Set(mapped.map((post) => post.id))
-    community.value = [...community.value.filter((post) => !ids.has(post.id)), ...mapped]
-    saveCommunity()
+    const { items, totalCount } = await userApi.posts()
+    myPostList.value = items.map((post) => mapPost(post, String(post.spotId ?? '')))
+    myPostTotal.value = totalCount ?? myPostList.value.length
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
@@ -1062,19 +1013,24 @@ function syncFavoriteIds(spots: Spot[]) {
 
 async function togglePost(post: CommunityPost) {
   openPostId.value = openPostId.value === post.id ? null : post.id
-  if (openPostId.value !== post.id || post.comments.length) return
+  // 펼칠 때마다 다시 받는다. 전에는 한 번 받은 댓글을 기기에 저장해 두고 계속 보여 줘서 새 댓글이 보이지 않았다.
+  if (openPostId.value === post.id) await loadComments(post)
+}
+
+async function loadComments(post: CommunityPost) {
+  post.commentsLoading = true
   try {
     post.comments = (await postApi.comments(post.id)).map(mapComment)
-    saveCommunity()
+    post.commentCount = post.comments.length
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    showToast(`댓글을 불러오지 못했습니다. ${apiState.error}`, 'error')
+  } finally {
+    post.commentsLoading = false
   }
 }
 
-function saveCommunity() {
-  localStorage.setItem('marinepro-community', JSON.stringify(community.value))
-}
 
 async function submitPost() {
   const spot = currentSpot.value
@@ -1109,6 +1065,7 @@ async function submitPost() {
         profileImageUrl: user.avatarUrl,
       },
     }, spot.id))
+    spotPostTotals[spot.id] = (counts.value[spot.id] ?? 0) + 1
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
@@ -1120,7 +1077,6 @@ async function submitPost() {
   postForm.imageUrl = ''
   postImageFiles.value = []
   if (postImageInput.value) postImageInput.value.value = ''
-  saveCommunity()
   showToast('게시글이 등록되었습니다.')
 }
 
@@ -1133,8 +1089,13 @@ async function deletePost(id: string) {
     showToast(`게시글을 삭제하지 못했습니다. ${apiState.error}`, 'error')
     return
   }
+  const removed = community.value.find((post) => post.id === id) ?? myPostList.value.find((post) => post.id === id)
   community.value = community.value.filter((post) => post.id !== id)
-  saveCommunity()
+  myPostList.value = myPostList.value.filter((post) => post.id !== id)
+  if (removed) {
+    spotPostTotals[removed.spotId] = Math.max((counts.value[removed.spotId] ?? 1) - 1, 0)
+    myPostTotal.value = Math.max(myPostTotal.value - 1, 0)
+  }
   showToast('게시글이 삭제되었습니다.')
 }
 
@@ -1152,7 +1113,6 @@ async function submitComment(post: CommunityPost) {
   }
   commentDrafts[post.id] = ''
   post.commentCount = post.comments.length
-  saveCommunity()
   showToast('댓글이 등록되었습니다.')
 }
 
@@ -1175,7 +1135,6 @@ async function toggleLike(post: CommunityPost) {
     apiState.error = apiErrorMessage(error)
     showToast(apiErrorMessage(error), 'error')
   }
-  saveCommunity()
 }
 
 // 수정에 실패하면 화면의 글은 그대로 두고, 입력한 내용을 채운 입력창을 다시 연다.
@@ -1186,13 +1145,13 @@ async function editPost(post: CommunityPost, draft = { title: post.title, conten
   if (!content) return
   try {
     const updated = await postApi.update(post.id, { title, content, imageUrls: post.imageUrls })
-    Object.assign(post, mapPost(updated, post.spotId))
+    // 수정 응답에는 댓글이 없다. 펼쳐 둔 댓글은 그대로 둔다.
+    Object.assign(post, { ...mapPost(updated, post.spotId), comments: post.comments })
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
     return editPost(post, { title, content }, `수정하지 못했습니다. ${apiState.error}\n`)
   }
-  saveCommunity()
   showToast('게시글이 수정되었습니다.')
 }
 
@@ -1206,7 +1165,6 @@ async function editComment(comment: CommunityComment, draft = comment.content, n
     apiState.error = apiErrorMessage(error)
     return editComment(comment, content, `수정하지 못했습니다. ${apiState.error}\n`)
   }
-  saveCommunity()
   showToast('댓글이 수정되었습니다.')
 }
 
@@ -1221,7 +1179,6 @@ async function deleteComment(post: CommunityPost, commentId: string) {
   }
   post.comments = post.comments.filter((comment) => comment.id !== commentId)
   post.commentCount = post.comments.length
-  saveCommunity()
   showToast('댓글이 삭제되었습니다.')
 }
 
@@ -1253,74 +1210,22 @@ async function toggleFavorite(spot: Spot) {
   }
 }
 
-function mapPost(post: ApiPost, fallbackSpotId: string): CommunityPost {
-  const imageUrls = normalizePostImageUrls(post)
-  const writer = post.writer ?? post.user
-  return {
-    id: String(post.postId ?? post.id ?? crypto.randomUUID()),
-    spotId: String(post.spotId ?? fallbackSpotId),
-    title: post.title ?? '제목 없음',
-    content: post.content ?? '',
-    imageUrl: imageUrls[0] ?? null,
-    imageUrls,
-    createdAt: post.createdAt ?? new Date().toISOString(),
-    author: post.author ?? post.nickname ?? writer?.nickname ?? '익명',
-    authorId: post.writer?.writerId != null
-      ? String(post.writer.writerId)
-      : writer?.userId != null
-        ? String(writer.userId)
-        : undefined,
-    authorEmail: writer?.email,
-    likeCount: post.likeCount ?? 0,
-    liked: post.liked ?? false,
-    commentCount: post.commentCount ?? post.comments?.length ?? 0,
-    comments: post.comments?.map(mapComment) ?? [],
-  }
-}
 
 function canManagePost(post: CommunityPost) {
   if (!user.loggedIn) return false
   if (post.authorId && user.id) return post.authorId === user.id
-  if (post.authorEmail) return post.authorEmail === user.email
   return post.author === user.name
 }
 
-function normalizePostImageUrls(post: ApiPost) {
-  const raw = post as Record<string, unknown>
-  const sources = [raw.imageUrls, raw.images, raw.postImages, raw.imageUrl, raw.thumbnailUrl]
-  const urls = sources.flatMap(extractImageUrls)
-  return [...new Set(urls)]
+function canManageComment(comment: CommunityComment) {
+  if (!user.loggedIn) return false
+  if (comment.authorId && user.id) return comment.authorId === user.id
+  return comment.author === user.name
 }
 
-function extractImageUrls(value: unknown): string[] {
-  if (!value) return []
-  if (typeof value === 'string') {
-    const normalized = normalizeImageUrl(value)
-    return normalized ? [normalized] : []
-  }
-  if (Array.isArray(value)) return value.flatMap(extractImageUrls)
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>
-    return extractImageUrls(obj.imageUrl ?? obj.url ?? obj.path ?? obj.src)
-  }
-  return []
-}
 
-function normalizeImageUrl(value: string) {
-  const trimmed = value.trim()
-  if (!trimmed) return null
-  if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed
-  return new URL(trimmed, API_BASE_URL).href
-}
 
-function mapComment(comment: ApiComment): CommunityComment {
-  return {
-    id: String(comment.commentId ?? comment.id ?? crypto.randomUUID()),
-    content: comment.content,
-    createdAt: comment.createdAt ?? new Date().toISOString(),
-    author: comment.author ?? comment.nickname ?? comment.writer?.nickname ?? comment.user?.nickname ?? '익명',
-  }
-}
+
 
 function loadUser() {
   const raw = localStorage.getItem('marinepro-user')
@@ -1470,8 +1375,7 @@ async function deleteAccount() {
     showToast(apiErrorMessage(error), 'error')
     return
   }
-  community.value = community.value.filter((post) => post.authorEmail !== user.email)
-  saveCommunity()
+  community.value = community.value.filter((post) => !canManagePost(post))
   resetSession()
   showToast('회원탈퇴가 완료되었습니다.')
   navigate('/')
@@ -2050,13 +1954,13 @@ function titleForPage() {
             {{ openPostId === post.id ? '댓글 숨기기' : `댓글 보기 (${post.commentCount})` }}
           </button>
           <div v-if="openPostId === post.id" class="comments">
-            <p v-if="!post.comments.length" class="muted">아직 댓글이 없습니다.</p>
+            <p v-if="!post.comments.length" class="muted">{{ post.commentsLoading ? '댓글을 불러오는 중입니다.' : '아직 댓글이 없습니다.' }}</p>
             <div v-for="comment in post.comments" :key="comment.id" class="comment">
               <span class="comment-avatar">{{ comment.author.charAt(0).toUpperCase() }}</span>
               <div class="comment-body">
                 <div class="comment-meta"><strong>{{ comment.author }}</strong><span>{{ fmt(comment.createdAt) }}</span></div>
                 <p>{{ comment.content }}</p>
-                <div v-if="user.loggedIn && comment.author === user.name" class="comment-actions">
+                <div v-if="canManageComment(comment)" class="comment-actions">
                   <button class="icon-action edit-action" type="button" aria-label="댓글 수정" @click="editComment(comment)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M4 20h4.2L18.7 9.5a2 2 0 0 0 0-2.8l-1.4-1.4a2 2 0 0 0-2.8 0L4 15.8V20Zm11.9-13.3 1.4 1.4" />
@@ -2186,7 +2090,7 @@ function titleForPage() {
                 <span class="side-title">Posts</span>
                 <h2>내 게시물</h2>
               </div>
-              <strong>{{ myPosts.length }}</strong>
+              <strong>{{ myPostTotal }}</strong>
             </div>
             <div v-if="!myPosts.length" class="empty compact">아직 작성한 글이 없습니다.</div>
             <div v-else class="my-post-list">
@@ -2194,7 +2098,7 @@ function titleForPage() {
                 <div class="my-post-copy">
                   <small>{{ new Date(post.createdAt).toLocaleDateString('ko-KR') }}</small>
                   <h2>{{ post.title }}</h2>
-                  <span>{{ getSpot(post.spotId) ? `${EXPERIENCE_LABELS[getSpot(post.spotId)!.experience]} · ${getSpot(post.spotId)!.name}` : post.spotId }}</span>
+                  <span>{{ getSpot(post.spotId) ? `${EXPERIENCE_LABELS[getSpot(post.spotId)!.experience]} · ${getSpot(post.spotId)!.name}` : post.spotName ?? '장소 정보 없음' }}</span>
                   <p>{{ post.content }}</p>
                 </div>
                 <div v-if="post.imageUrls.length" class="my-post-thumb">
