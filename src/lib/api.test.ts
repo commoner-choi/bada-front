@@ -54,6 +54,21 @@ describe('토큰 갱신', () => {
     expect(getAccessToken()).toBeNull()
   })
 
+  it('서버가 로그인을 끊은 까닭을 알려 주면 그 말을 넘긴다', async () => {
+    // 복사된 로그인 유지 토큰이 쓰여 서버가 로그인을 끊으면, "만료"가 아니라 그 까닭을 보여 줘야 사용자가 놀라지 않는다.
+    setAccessToken('expired-token')
+    fakeServer({
+      'GET /users/me': () => ({ status: 401, data: { message: '로그인이 만료되었습니다.' } }),
+      'POST /auth/refresh': () => ({ status: 401, data: { message: '보안을 위해 로그아웃했습니다. 다시 로그인해 주세요.' } }),
+    })
+    const expired = vi.fn()
+    onSessionExpired(expired)
+
+    await expect(userApi.me()).rejects.toBeInstanceOf(AxiosError)
+
+    expect(expired).toHaveBeenCalledWith('보안을 위해 로그아웃했습니다. 다시 로그인해 주세요.')
+  })
+
   it('갱신에 실패해도 로그인 없이 볼 수 있는 화면은 토큰 없이 다시 받아 보여 준다', async () => {
     setAccessToken('revoked-token')
     const sentTokens: (string | undefined)[] = []
