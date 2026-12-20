@@ -1,6 +1,6 @@
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiClient, authApi, getAccessToken, onSessionExpired, setAccessToken, userApi } from './api'
+import { apiClient, authApi, getAccessToken, httpStatusOf, onSessionExpired, setAccessToken, userApi } from './api'
 
 type Reply = { status: number; data?: unknown }
 
@@ -101,5 +101,17 @@ describe('토큰 갱신', () => {
 
     expect(calls).toEqual(['GET /users/me', 'POST /auth/refresh', 'GET /users/me'])
     expect(getAccessToken()).toBe('fresh-token')
+  })
+})
+
+describe('httpStatusOf', () => {
+  it('서버가 돌려준 상태 코드를 읽는다', () => {
+    // 소셜 계정 탈퇴가 403 이면 화면은 '다시 로그인' 버튼을 보여 준다.
+    expect(httpStatusOf({ response: { status: 403 } })).toBe(403)
+  })
+
+  it('응답이 없는 오류(네트워크 끊김 등)는 undefined 다', () => {
+    expect(httpStatusOf(new Error('Network Error'))).toBeUndefined()
+    expect(httpStatusOf(null)).toBeUndefined()
   })
 })

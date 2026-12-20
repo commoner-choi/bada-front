@@ -176,6 +176,12 @@ export function extractList<T>(payload: unknown): T[] {
 }
 
 /** 페이지 응답의 전체 개수. 목록만 온 응답이면 undefined */
+/** 서버가 돌려준 HTTP 상태 코드. 응답이 없으면(네트워크 끊김 등) undefined 다. */
+export function httpStatusOf(error: unknown): number | undefined {
+  const status = (error as { response?: { status?: unknown } } | null)?.response?.status
+  return typeof status === 'number' ? status : undefined
+}
+
 export function totalCountOf(payload: unknown): number | undefined {
   const value = payload && typeof payload === "object" ? (payload as Record<string, unknown>).totalCount : undefined;
   return typeof value === "number" ? value : undefined;

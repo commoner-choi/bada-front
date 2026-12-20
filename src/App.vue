@@ -29,6 +29,7 @@ import {
   clearAccessToken,
   currentApiTimeSlot,
   getAccessToken,
+  httpStatusOf,
   normalizeSpot,
   onSessionExpired,
   postApi,
@@ -104,6 +105,7 @@ const user = reactive({
 })
 // 소셜 로그인 계정은 비밀번호가 없어 비밀번호를 물으면 아무 글자나 넣어야 넘어갈 수 있다.
 const isSocialAccount = computed(() => user.provider !== '' && user.provider !== 'LOCAL')
+const withdrawNeedsLogin = ref(false)
 const providerLabel = computed(() => PROVIDER_LABELS[user.provider] ?? user.provider)
 const community = ref<CommunityPost[]>([])
 // 장소 화면에서 글 목록을 받으며 알게 된 장소별 전체 글 수. 장소 목록의 글 수보다 새것이다.
@@ -603,7 +605,7 @@ async function loadSpotDetail(id: string) {
     apiState.error = ''
   } catch (error) {
     // 404는 없는 장소라 다시 시도해도 같으므로 '찾을 수 없습니다' 화면에 맡긴다.
-    const notFound = (error as { response?: { status?: number } }).response?.status === 404
+    const notFound = httpStatusOf(error) === 404
     if (isCurrent()) spotDetailError.value = notFound ? '' : apiErrorMessage(error)
   } finally {
     if (isCurrent()) spotDetailLoading.value = false
@@ -627,7 +629,7 @@ async function restoreSession() {
     applyUser(await userApi.me())
   } catch (error) {
     // 네트워크 오류는 로그인을 끝낼 이유가 아니다. 서버가 401 을 주면 갱신 실패 처리에서 이미 비웠다.
-    if ((error as { response?: { status?: number } }).response?.status === 401) resetSession()
+    if (httpStatusOf(error) === 401) resetSession()
   }
 }
 
@@ -656,6 +658,7 @@ function resetSession() {
   settingsForm.confirmPassword = ''
   settingsForm.deletePassword = ''
   settingsForm.deleteText = ''
+  withdrawNeedsLogin.value = false
   profileMenuOpen.value = false
 }
 
@@ -1381,6 +1384,12 @@ function mockOAuth(provider: string) {
   window.location.href = authApi.oauthUrl(provider.toLowerCase())
 }
 
+/** 같은 소셜 계정으로 다시 로그인하고, 마치면 지금 화면(설정)으로 돌아온다. */
+function reLoginForWithdraw() {
+  sessionStorage.setItem(LOGIN_NEXT_KEY, currentPath())
+  window.location.href = authApi.oauthUrl(user.provider.toLowerCase())
+}
+
 async function signOut() {
   let serverSignedOut = true
   try {
@@ -1459,6 +1468,8 @@ async function deleteAccountNow() {
     await userApi.deleteMe(isSocialAccount.value ? {} : { password: settingsForm.deletePassword })
     apiState.error = ''
   } catch (error) {
+    // 소셜 계정은 비밀번호 대신 로그인한 지 10분 안인지 본다. 지났으면 403 이고, 다시 로그인할 버튼을 보여 준다.
+    withdrawNeedsLogin.value = isSocialAccount.value && httpStatusOf(error) === 403
     showToast(apiErrorMessage(error), 'error')
     return
   }
@@ -2300,6 +2311,11 @@ function titleForPage() {
         <section class="settings-card danger-card">
           <h2>회원탈퇴</h2>
           <p>탈퇴 시 작성하신 글, 댓글, 프로필 이미지를 포함한 모든 데이터가 삭제되며 복구할 수 없습니다.</p>
+          <p v-if="isSocialAccount" class="hint">{{ providerLabel }} 계정은 비밀번호가 없어, 로그인한 지 10분 안에만 탈퇴할 수 있습니다.</p>
+          <p v-if="withdrawNeedsLogin" class="form-message">
+            보안을 위해 다시 로그인한 뒤 탈퇴해 주세요.
+            <button class="link-button" type="button" @click="reLoginForWithdraw">{{ providerLabel }}로 다시 로그인</button>
+          </p>
           <label v-if="!isSocialAccount" class="delete-confirm">
             <span>현재 비밀번호</span>
             <input v-model="settingsForm.deletePassword" type="password" autocomplete="current-password" placeholder="현재 비밀번호" />
