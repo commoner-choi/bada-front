@@ -83,8 +83,10 @@ export interface ApiPost {
   postId?: number | string;
   id?: number | string;
   spotId?: number | string;
+  spotName?: string | null;
   title?: string;
   content?: string;
+  contentPreview?: string;
   imageUrl?: string | null;
   imageUrls?: string[];
   thumbnailUrl?: string | null;
@@ -171,6 +173,12 @@ export function extractList<T>(payload: unknown): T[] {
     }
   }
   return [];
+}
+
+/** 페이지 응답의 전체 개수. 목록만 온 응답이면 undefined */
+export function totalCountOf(payload: unknown): number | undefined {
+  const value = payload && typeof payload === "object" ? (payload as Record<string, unknown>).totalCount : undefined;
+  return typeof value === "number" ? value : undefined;
 }
 
 export function unwrap<T>(payload: unknown): T {
@@ -281,7 +289,7 @@ export const userApi = {
   },
   async posts() {
     const { data } = await apiClient.get("/users/me/posts", { params: { page: 1, pageSize: 50 } });
-    return extractList<ApiPost>(data);
+    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data) };
   },
   async favoriteSpots(targetDate: string) {
     const { data } = await apiClient.get("/users/me/favorite-spots", { params: { page: 1, pageSize: 50, targetDate } });
@@ -333,9 +341,10 @@ export const aiApi = {
 };
 
 export const postApi = {
+  /** 글 목록과 그 장소의 전체 글 수. 전체 글 수는 장소 카드의 "글 N" 을 맞추는 데 쓴다. */
   async list(spotId: string) {
     const { data } = await apiClient.get(`/spots/${spotId}/posts`, { params: { page: 1, pageSize: 50 } });
-    return extractList<ApiPost>(data);
+    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data) };
   },
   async create(spotId: string, body: { title: string; content: string; imageUrl?: string | null; imageUrls?: string[] }) {
     const { data } = await apiClient.post(`/spots/${spotId}/posts`, body);
