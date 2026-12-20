@@ -13,7 +13,7 @@ import {
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
 import { geoErrorMessage, loginPathFor, pickSearchExperience, safeNextPath, searchPath } from './lib/navigation'
 import { appendById, mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
-import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
+import { IMAGE_ACCEPT, checkImageFiles, shrinkAllForUpload, shrinkForUpload } from './lib/image-files'
 import { runOnce } from './lib/pending'
 import { CODE_LENGTH, codeButtonLabel, normalizeCode, retryAfterSeconds } from './lib/email-code'
 import { metric, metricRange } from './lib/format'
@@ -1134,7 +1134,7 @@ async function submitPostNow() {
   let imageUrls = postForm.imageUrl.trim() ? [postForm.imageUrl.trim()] : []
   if (postImageFiles.value.length) {
     try {
-      imageUrls = await postApi.uploadImages(postImageFiles.value)
+      imageUrls = await postApi.uploadImages(await shrinkAllForUpload(postImageFiles.value))
       apiState.error = ''
     } catch (error) {
       apiState.error = apiErrorMessage(error)
@@ -1615,7 +1615,7 @@ function onAvatarFile(event: Event) {
   // 전에는 올리기 전에 이 기기에서 읽은 사진을 먼저 프로필로 저장해, 올리기에 실패해도 서버에 없는 사진이 남았다.
   void runOnce(pending, 'avatar', async () => {
     try {
-      const result = await userApi.uploadImage(file)
+      const result = await userApi.uploadImage(await shrinkForUpload(file))
       const profileImageUrl = normalizeProfileImageUrl(result.profileImageUrl)
       if (profileImageUrl) {
         user.avatarUrl = profileImageUrl
@@ -2108,7 +2108,7 @@ function titleForPage() {
             </span>
             <span>
               <strong>{{ postImageFiles.length ? `${postImageFiles.length}개 파일 선택됨` : '사진 선택' }}</strong>
-              <small>jpg, png, gif, webp · 한 장 5MB 이하 · 최대 5장</small>
+              <small>jpg, png, gif, webp · 최대 5장 · 큰 사진은 줄여서 올립니다</small>
             </span>
           </label>
           <div v-if="postImageFiles.length" class="selected-files">
@@ -2424,7 +2424,7 @@ function titleForPage() {
             <div>
               <strong>{{ user.name || '사용자' }}</strong>
               <p>{{ user.email }}</p>
-              <small>PNG, JPG · 최대 5MB</small>
+              <small>jpg, png, gif, webp · 큰 사진은 줄여서 올립니다</small>
             </div>
           </div>
           <form class="account-form" @submit.prevent="saveProfile">
