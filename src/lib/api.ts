@@ -215,28 +215,28 @@ export function normalizeSpot(raw: Record<string, unknown>, fallback?: Spot, pre
     ...fallback,
     ...base,
     tdlvHrCn: stringValue(pick(source, ["tdlvHrCn", "tide", "tideStage", "tideType", "tideName", "tideLevel", "tideTime", "물때"], fallbackField(fallback, "tdlvHrCn"))),
-    avgArtmp: numberValue(pick(source, ["avgArtmp", "airTemperature", "avgAirTemperature", "airTemperatureMax", "temperature", "기온"], fallbackField(fallback, "avgArtmp")), 0),
-    avgWspd: numberValue(pick(source, ["avgWspd", "windSpeed", "avgWindSpeed", "windSpeedMax", "풍속"], fallbackField(fallback, "avgWspd")), 0),
-    avgWtem: numberValue(pick(source, ["avgWtem", "waterTemperature", "avgWaterTemperature", "waterTemperatureMax", "수온"], fallbackField(fallback, "avgWtem")), 0),
-    avgWvhgt: numberValue(pick(source, ["avgWvhgt", "waveHeight", "avgWaveHeight", "waveHeightMax", "파고"], fallbackField(fallback, "avgWvhgt")), 0),
-    avgCrsp: numberValue(pick(source, ["avgCrsp", "currentSpeed", "avgCurrentSpeed", "currentSpeedMax", "currentVelocity", "avgCurrentVelocity", "flowSpeed", "avgFlowSpeed", "유속"], fallbackField(fallback, "avgCrsp")), 0),
+    avgArtmp: optionalNumberValue(pick(source, ["avgArtmp", "airTemperature", "avgAirTemperature", "airTemperatureMax", "temperature", "기온"], fallbackField(fallback, "avgArtmp"))),
+    avgWspd: optionalNumberValue(pick(source, ["avgWspd", "windSpeed", "avgWindSpeed", "windSpeedMax", "풍속"], fallbackField(fallback, "avgWspd"))),
+    avgWtem: optionalNumberValue(pick(source, ["avgWtem", "waterTemperature", "avgWaterTemperature", "waterTemperatureMax", "수온"], fallbackField(fallback, "avgWtem"))),
+    avgWvhgt: optionalNumberValue(pick(source, ["avgWvhgt", "waveHeight", "avgWaveHeight", "waveHeightMax", "파고"], fallbackField(fallback, "avgWvhgt"))),
+    avgCrsp: optionalNumberValue(pick(source, ["avgCrsp", "currentSpeed", "avgCurrentSpeed", "currentSpeedMax", "currentVelocity", "avgCurrentVelocity", "flowSpeed", "avgFlowSpeed", "유속"], fallbackField(fallback, "avgCrsp"))),
     weather: stringValue(pick(source, ["weather", "weatherText", "sky", "날씨"], fallbackField(fallback, "weather"))),
-    maxWvhgt: numberValue(pick(source, ["maxWvhgt", "maxWaveHeight", "waveHeightMax", "waveHeight", "파고"], fallbackField(fallback, "maxWvhgt")), 0),
-    maxWspd: numberValue(pick(source, ["maxWspd", "maxWindSpeed", "windSpeedMax", "windSpeed", "풍속"], fallbackField(fallback, "maxWspd")), 0),
+    maxWvhgt: optionalNumberValue(pick(source, ["maxWvhgt", "maxWaveHeight", "waveHeightMax", "waveHeight", "파고"], fallbackField(fallback, "maxWvhgt"))),
+    maxWspd: optionalNumberValue(pick(source, ["maxWspd", "maxWindSpeed", "windSpeedMax", "windSpeed", "풍속"], fallbackField(fallback, "maxWspd"))),
     opnStat: stringValue(pick(source, ["opnStat", "openStatus", "openingStatus", "beachOpenStatus", "개장여부"], fallbackField(fallback, "opnStat"))),
     seafsTgfshNm: stringValue(pick(source, ["seafsTgfshNm", "targetFish", "targetFishNames", "fishName", "fishNames", "fishSpecies", "targetFishName", "targetFishSpecies", "대상어"], fallbackField(fallback, "seafsTgfshNm"))),
-    minWvhgt: numberValue(pick(source, ["minWvhgt", "minWaveHeight", "waveHeightMin", "waveHeight", "파고"], fallbackField(fallback, "minWvhgt")), 0),
-    minWtem: numberValue(pick(source, ["minWtem", "minWaterTemperature", "waterTemperatureMin", "waterTemperature", "수온"], fallbackField(fallback, "minWtem")), 0),
-    maxWtem: numberValue(pick(source, ["maxWtem", "maxWaterTemperature", "waterTemperatureMax", "waterTemperature"], fallbackField(fallback, "maxWtem")), 0),
-    minArtmp: numberValue(pick(source, ["minArtmp", "minAirTemperature", "airTemperatureMin", "airTemperature", "temperature", "기온"], fallbackField(fallback, "minArtmp")), 0),
-    maxArtmp: numberValue(pick(source, ["maxArtmp", "maxAirTemperature", "airTemperatureMax", "airTemperature"], fallbackField(fallback, "maxArtmp")), 0),
-    minWspd: numberValue(pick(source, ["minWspd", "minWindSpeed", "windSpeedMin"], fallbackField(fallback, "minWspd")), 0),
-    maxWspd: numberValue(pick(source, ["maxWspd", "maxWindSpeed", "windSpeedMax", "windSpeed"], fallbackField(fallback, "maxWspd")), 0),
-    minCrsp: numberValue(pick(source, ["minCrsp", "minCurrentSpeed", "currentSpeedMin", "currentSpeed", "minCurrentVelocity", "currentVelocity", "minFlowSpeed", "flowSpeed", "유속"], fallbackField(fallback, "minCrsp")), 0),
-    maxCrsp: numberValue(pick(source, ["maxCrsp", "maxCurrentSpeed", "currentSpeedMax", "currentSpeed", "maxCurrentVelocity", "currentVelocity", "maxFlowSpeed", "flowSpeed"], fallbackField(fallback, "maxCrsp")), 0),
+    minWvhgt: optionalNumberValue(pick(source, ["minWvhgt", "minWaveHeight", "waveHeightMin", "waveHeight", "파고"], fallbackField(fallback, "minWvhgt"))),
+    minWtem: optionalNumberValue(pick(source, ["minWtem", "minWaterTemperature", "waterTemperatureMin", "waterTemperature", "수온"], fallbackField(fallback, "minWtem"))),
+    maxWtem: optionalNumberValue(pick(source, ["maxWtem", "maxWaterTemperature", "waterTemperatureMax", "waterTemperature"], fallbackField(fallback, "maxWtem"))),
+    minArtmp: optionalNumberValue(pick(source, ["minArtmp", "minAirTemperature", "airTemperatureMin", "airTemperature", "temperature", "기온"], fallbackField(fallback, "minArtmp"))),
+    maxArtmp: optionalNumberValue(pick(source, ["maxArtmp", "maxAirTemperature", "airTemperatureMax", "airTemperature"], fallbackField(fallback, "maxArtmp"))),
+    minWspd: optionalNumberValue(pick(source, ["minWspd", "minWindSpeed", "windSpeedMin"], fallbackField(fallback, "minWspd"))),
+    maxWspd: optionalNumberValue(pick(source, ["maxWspd", "maxWindSpeed", "windSpeedMax", "windSpeed"], fallbackField(fallback, "maxWspd"))),
+    minCrsp: optionalNumberValue(pick(source, ["minCrsp", "minCurrentSpeed", "currentSpeedMin", "currentSpeed", "minCurrentVelocity", "currentVelocity", "minFlowSpeed", "flowSpeed", "유속"], fallbackField(fallback, "minCrsp"))),
+    maxCrsp: optionalNumberValue(pick(source, ["maxCrsp", "maxCurrentSpeed", "currentSpeedMax", "currentSpeed", "maxCurrentVelocity", "currentVelocity", "maxFlowSpeed", "flowSpeed"], fallbackField(fallback, "maxCrsp"))),
     mdftExprnBgngTm: stringValue(pick(source, ["mdftExprnBgngTm", "mdftExprnBgnTm", "mdftExprnBeginTm", "mudflatExperienceStartTime", "mudflatExperienceBeginTime", "experienceStartTime", "experienceBeginTime", "availableStartTime", "availableBeginTime", "startTime", "beginTime", "mudflatStartTime", "mudflatBeginTime", "체험시작", "체험시작시간"], fallbackField(fallback, "mdftExprnBgngTm"))),
     mdftExprnEndTm: stringValue(pick(source, ["mdftExprnEndTm", "mudflatExperienceEndTime", "experienceEndTime", "availableEndTime", "endTime", "mudflatEndTime", "체험종료", "체험종료시간"], fallbackField(fallback, "mdftExprnEndTm"))),
-    avgWvpd: numberValue(pick(source, ["avgWvpd", "wavePeriod", "avgWavePeriod", "파주기"], fallbackField(fallback, "avgWvpd")), 0),
+    avgWvpd: optionalNumberValue(pick(source, ["avgWvpd", "wavePeriod", "avgWavePeriod", "파주기"], fallbackField(fallback, "avgWvpd"))),
     grdCn: stringValue(pick(source, ["grdCn", "grade", "level", "recommendedLevel", "권장등급"], fallbackField(fallback, "grdCn"))),
   } as Spot;
 }
@@ -397,11 +397,14 @@ function paramsWithLocation(params: Record<string, unknown>, loc?: { lat: number
   return { ...params, userLat: loc.lat, userLng: loc.lon };
 }
 
-function flattenMetrics(raw: Record<string, unknown>, preferredTimeSlot?: ApiTimeSlot) {
+function flattenMetrics(source: Record<string, unknown>, preferredTimeSlot?: ApiTimeSlot) {
+  // 시간대별 예보(forecasts)는 고른 시간대 것만 아래 selectedForecast 로 읽는다.
+  // 통째로 훑으면 첫 시간대(오전)의 값이 오후 예보에 없는 지표를 채워, 오후 수온이 오전 값으로 보였다.
+  const { forecasts, ...raw } = source;
   const metrics = raw.metrics && typeof raw.metrics === "object" ? (raw.metrics as Record<string, unknown>) : {};
   const rawItem = firstItem(raw);
   const metricItem = firstItem(metrics);
-  const forecast = selectedForecast(raw.forecasts, preferredTimeSlot);
+  const forecast = selectedForecast(forecasts, preferredTimeSlot);
   const forecastMetrics = objectValue(forecast.metrics);
   return {
     ...collectScalars(raw),
@@ -520,6 +523,13 @@ function normalizeIndex(value: unknown): IndexLabel {
   if (["bad", "BAD"].includes(text)) return "나쁨";
   if (["veryBad", "VERY_BAD"].includes(text)) return "매우나쁨";
   return "예보 없음";
+}
+
+/** 값이 없거나 숫자가 아니면 null. 화면은 null 을 '-' 로 보여 준다. */
+function optionalNumberValue(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const num = typeof value === "string" ? Number(value.replace(/[^\d.-]/g, "")) : Number(value);
+  return Number.isFinite(num) ? num : null;
 }
 
 function numberValue(value: unknown, fallback: number) {
