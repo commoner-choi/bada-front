@@ -11,7 +11,7 @@ import {
   type Spot,
 } from './lib/marine-data'
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
-import { loginPathFor, safeNextPath } from './lib/navigation'
+import { geoErrorMessage, loginPathFor, safeNextPath, searchPath } from './lib/navigation'
 import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
 import { runOnce } from './lib/pending'
@@ -24,7 +24,6 @@ import {
   type SortKey,
 } from './lib/spot-utils'
 import {
-  API_BASE_URL,
   aiApi,
   authApi,
   clearAccessToken,
@@ -239,6 +238,8 @@ onMounted(() => {
   localStorage.removeItem('marinepro-community')
   applyRoute()
   window.addEventListener('popstate', applyRoute)
+  window.addEventListener('keydown', onGlobalKeydown)
+  document.addEventListener('click', onDocumentClick)
   void initializeSession()
   void loadHomeData()
   if (page.value === 'all') void loadAllData()
@@ -387,6 +388,21 @@ function showToast(message: string, tone: Toast['tone'] = 'success') {
   toastTimer = window.setTimeout(() => {
     toast.show = false
   }, tone === 'error' ? 6000 : 3000)
+}
+
+/** Esc 로 크게 본 사진, 프로필 메뉴, 날짜 메뉴를 닫는다. 전에는 마우스로 × 를 눌러야만 닫혔다. */
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (selectedImageUrl.value) closeImageModal()
+  profileMenuOpen.value = false
+  openDateMenu.value = null
+}
+
+/** 메뉴 바깥을 누르면 닫는다. 전에는 메뉴 버튼을 다시 눌러야만 닫혔다. */
+function onDocumentClick(event: MouseEvent) {
+  const target = event.target as Element | null
+  if (profileMenuOpen.value && !target?.closest('.profile-menu')) profileMenuOpen.value = false
+  if (openDateMenu.value && !target?.closest('.date-dropdown')) openDateMenu.value = null
 }
 
 function openImageModal(url: string) {
@@ -744,6 +760,7 @@ function isTimeSlotSelectable(targetDate: string) {
 function requestLocation() {
   if (!navigator.geolocation) {
     geo.error = '위치 기능을 지원하지 않는 브라우저입니다.'
+    showToast(geo.error, 'error')
     return
   }
   geo.loading = true
@@ -753,9 +770,11 @@ function requestLocation() {
       geo.loc = { lat: pos.coords.latitude, lon: pos.coords.longitude }
       geo.loading = false
     },
-    () => {
-      geo.error = '위치 권한이 거부되었습니다.'
+    (error) => {
+      // 전에는 이 문구를 화면 어디에도 보여 주지 않아, 거리순을 눌러도 아무 일도 일어나지 않는 것처럼 보였다.
+      geo.error = geoErrorMessage(error.code)
       geo.loading = false
+      showToast(geo.error, 'error')
     },
     { enableHighAccuracy: true, timeout: 8000 },
   )
@@ -1536,12 +1555,9 @@ async function submitChat() {
 }
 
 function submitHeaderSearch() {
-  allExp.value = 'travel'
-  allSort.value = 'index'
-  allQuery.value = headerQuery.value.trim()
-  allRegion.value = undefined
-  updateAllUrl()
-  navigate(`/all?exp=travel&sort=index${allQuery.value ? `&q=${encodeURIComponent(allQuery.value)}` : ''}`)
+  // 전에는 보던 화면 주소를 목록 주소로 덮어써(replaceState) 뒤로 가기로 돌아갈 수 없었고, 체험도 늘 바다 여행으로 바뀌었다.
+  const experience = page.value === 'all' ? allExp.value : homeExperience.value
+  navigate(searchPath(experience, headerQuery.value))
 }
 
 function titleForPage() {
@@ -1574,8 +1590,8 @@ function titleForPage() {
         <button :class="{ active: page === 'all' }" type="button" @click="goAll()">모두 보기</button>
       </div>
       <form class="header-search" @submit.prevent="submitHeaderSearch">
-        <span>Search</span>
-        <input v-model="headerQuery" type="search" placeholder="스팟 또는 지역 검색..." />
+        <span aria-hidden="true">검색</span>
+        <input v-model="headerQuery" type="search" aria-label="스팟 또는 지역 검색" placeholder="스팟 또는 지역 검색..." />
       </form>
       <button v-if="!user.loggedIn" class="btn primary small" type="button" @click="goLogin">로그인</button>
       <div v-else class="profile-menu">
@@ -1596,7 +1612,7 @@ function titleForPage() {
     </nav>
 
     <div v-if="apiState.loading || apiState.error" class="api-status" :class="{ error: apiState.error }">
-      <span>{{ apiState.loading ? `API 연결 중 · ${API_BASE_URL}` : `API 오류 · ${apiState.error}` }}</span>
+      <span>{{ apiState.loading ? '서버에 연결하는 중입니다.' : `불러오지 못했습니다 · ${apiState.error}` }}</span>
     </div>
 
     <main v-if="page === 'home'" class="page dashboard">
@@ -1674,6 +1690,7 @@ function titleForPage() {
           <button v-if="homeSort === 'distance'" class="btn outline small" type="button" @click="requestLocation">
             {{ geo.loading ? '위치 확인 중...' : geo.loc ? '내 위치 갱신' : '내 위치 사용' }}
           </button>
+          <p v-if="homeSort === 'distance' && !geo.loc && geo.error" class="form-message">{{ geo.error }} 위치를 알기 전에는 거리순으로 정렬하지 않습니다.</p>
         </div>
       </section>
 
@@ -1745,7 +1762,7 @@ function titleForPage() {
       <main class="page all-page">
         <div :key="`all-content-${allExp}`" class="all-content-motion">
           <button v-if="topSpot && !allQuery && !allRegion" class="top-pick" type="button" @click="navigate(`/spot/${topSpot.id}`)">
-            <span>Top Pick</span>
+            <span>지수 1위</span>
             <small>{{ topSpot.region }}</small>
             <strong>{{ topSpot.name }}</strong>
             <p>{{ summary(topSpot).primary }} · {{ summary(topSpot).secondary }}</p>
@@ -1797,6 +1814,7 @@ function titleForPage() {
                 <button v-if="allSort === 'distance'" class="btn outline small" type="button" @click="requestLocation">
                   {{ geo.loading ? '확인 중' : geo.loc ? '위치 갱신' : '내 위치' }}
                 </button>
+                <p v-if="allSort === 'distance' && !geo.loc && geo.error" class="form-message">{{ geo.error }}</p>
               </div>
               <div v-if="allRegion || allQuery" class="chips-row">
                 <button v-if="allRegion" type="button" @click="setAllRegion(undefined)">{{ allRegion }} x</button>
@@ -1905,8 +1923,8 @@ function titleForPage() {
           </div>
         </div>
         <form v-if="user.loggedIn" class="community-form" @submit.prevent="submitPost">
-          <input v-model="postForm.title" maxlength="120" placeholder="제목" />
-          <textarea v-model="postForm.content" maxlength="2000" rows="3" placeholder="내용을 입력하세요"></textarea>
+          <input v-model="postForm.title" maxlength="120" aria-label="제목" placeholder="제목" />
+          <textarea v-model="postForm.content" maxlength="2000" rows="3" aria-label="내용" placeholder="내용을 입력하세요"></textarea>
           <label class="file-picker">
             <input ref="postImageInput" class="visually-hidden" type="file" :accept="IMAGE_ACCEPT" multiple @change="onPostImages" />
             <span class="file-picker-icon" aria-hidden="true">
@@ -2032,7 +2050,7 @@ function titleForPage() {
               </div>
             </div>
             <form v-if="user.loggedIn" @submit.prevent="submitComment(post)">
-              <input v-model="commentDrafts[post.id]" maxlength="1000" placeholder="댓글을 입력하세요" />
+              <input v-model="commentDrafts[post.id]" maxlength="1000" aria-label="댓글" placeholder="댓글을 입력하세요" />
               <button class="btn primary small" type="submit" :disabled="pending.has(`comment:${post.id}`)">댓글</button>
             </form>
           </div>
@@ -2126,7 +2144,7 @@ function titleForPage() {
           <section class="activity-panel favorites-panel">
             <div class="activity-panel-head">
               <div>
-                <span class="side-title">Favorites</span>
+                <span class="side-title">저장한 장소</span>
                 <h2>즐겨찾기 스팟</h2>
               </div>
               <strong>{{ favoriteSpots.length }}</strong>
@@ -2144,7 +2162,7 @@ function titleForPage() {
           <section class="activity-panel posts-panel">
             <div class="activity-panel-head">
               <div>
-                <span class="side-title">Posts</span>
+                <span class="side-title">작성한 글</span>
                 <h2>내 게시물</h2>
               </div>
               <strong>{{ myPostTotal }}</strong>

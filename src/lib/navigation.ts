@@ -16,3 +16,18 @@ export function loginPathFor(currentPath: string): string {
   const next = safeNextPath(currentPath)
   return next === '/' ? '/auth' : `/auth?next=${encodeURIComponent(next)}`
 }
+
+/** 머리글 검색 결과 주소. 보던 체험에서 찾는다. */
+export function searchPath(experience: string, query: string): string {
+  const params = new URLSearchParams({ exp: experience, sort: 'index' })
+  const keyword = query.trim()
+  if (keyword) params.set('q', keyword)
+  return `/all?${params.toString()}`
+}
+
+/** GeolocationPositionError.code 별 안내. 1 거부, 2 확인 실패, 3 시간 초과 */
+export function geoErrorMessage(code: number): string {
+  if (code === 1) return '위치 권한이 꺼져 있습니다. 브라우저 설정에서 이 사이트의 위치 권한을 허용해 주세요.'
+  if (code === 3) return '위치를 확인하는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 시도해 주세요.'
+  return '위치를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'
+}
