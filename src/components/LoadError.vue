@@ -1,11 +1,13 @@
 <script setup lang="ts">
-defineProps<{ message: string; loading?: boolean }>()
+withDefaults(defineProps<{ message: string; loading?: boolean; title?: string }>(), {
+  title: '장소 정보를 불러오지 못했습니다.',
+})
 defineEmits<{ retry: [] }>()
 </script>
 
 <template>
   <div class="empty load-error" role="alert">
-    <strong>장소 정보를 불러오지 못했습니다.</strong>
+    <strong>{{ title }}</strong>
     <p>{{ message }}</p>
     <button class="btn primary small" type="button" :disabled="loading" @click="$emit('retry')">
       {{ loading ? '불러오는 중...' : '다시 시도' }}
