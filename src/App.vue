@@ -11,7 +11,7 @@ import {
   type Spot,
 } from './lib/marine-data'
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
-import { geoErrorMessage, loginPathFor, safeNextPath, searchPath } from './lib/navigation'
+import { geoErrorMessage, loginPathFor, pickSearchExperience, safeNextPath, searchPath } from './lib/navigation'
 import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
 import { runOnce } from './lib/pending'
@@ -132,6 +132,7 @@ const apiState = reactive({ loading: false, error: '' })
 const toast = reactive<Toast>({ show: false, message: '', tone: 'success' })
 const homeLoad = reactive({ loading: false, error: '' })
 const allLoad = reactive({ loading: false, error: '' })
+const searchElsewhere = ref<{ experience: ExperienceKey; count: number }[]>([])
 const spotDetailLoading = ref(false)
 const spotDetailError = ref('')
 const chatOpen = ref(false)
@@ -255,6 +256,10 @@ watch([homeExperience, selectedDate, homeSort, homeTimeSlot], () => {
 
 watch([allExp, listDate, allSort, allTimeSlot], () => {
   void loadAllData()
+})
+
+watch([page, allQuery, allExp, () => allLoad.loading, () => sortedAll.value.length], () => {
+  void loadSearchElsewhere()
 })
 
 watch(page, (current, previous) => {
@@ -1554,10 +1559,37 @@ async function submitChat() {
   }
 }
 
-function submitHeaderSearch() {
+async function submitHeaderSearch() {
   // 전에는 보던 화면 주소를 목록 주소로 덮어써(replaceState) 뒤로 가기로 돌아갈 수 없었고, 체험도 늘 바다 여행으로 바뀌었다.
-  const experience = page.value === 'all' ? allExp.value : homeExperience.value
-  navigate(searchPath(experience, headerQuery.value))
+  const current = page.value === 'all'
+    ? allExp.value
+    : page.value === 'spot' && currentSpot.value ? currentSpot.value.experience : homeExperience.value
+  const keyword = headerQuery.value.trim()
+  let experience = current
+  if (keyword) {
+    // 목록 검색은 체험 하나 안에서만 찾는다. 보던 체험에 없으면 결과가 있는 체험으로 간다.
+    try {
+      experience = pickSearchExperience(await spotApi.searchSummary(keyword), current)
+    } catch {
+      // 요약을 못 받아도 검색은 보던 체험에서 그대로 한다.
+    }
+  }
+  navigate(searchPath(experience, keyword))
+}
+
+/** 목록에서 검색 결과가 없을 때, 다른 체험에 같은 검색어의 장소가 있으면 알려 준다. */
+async function loadSearchElsewhere() {
+  const keyword = allQuery.value.trim()
+  const experience = allExp.value
+  searchElsewhere.value = []
+  if (page.value !== 'all' || !keyword || allLoad.loading || allLoad.error || sortedAll.value.length) return
+  try {
+    const summary = await spotApi.searchSummary(keyword)
+    if (keyword !== allQuery.value.trim() || experience !== allExp.value) return
+    searchElsewhere.value = summary.filter((row) => row.experience !== experience && row.count > 0)
+  } catch {
+    searchElsewhere.value = []
+  }
 }
 
 function titleForPage() {
@@ -1822,7 +1854,15 @@ function titleForPage() {
               </div>
               <div class="result-head"><span>{{ sortedAll.length }}개 결과</span><span>{{ SORT_LABELS[allSort] }}</span></div>
               <LoadError v-if="allLoad.error" :message="allLoad.error" :loading="allLoad.loading" @retry="loadAllData" />
-              <div v-else-if="!sortedAll.length" class="empty">{{ allLoad.loading ? '스팟을 불러오는 중입니다.' : '일치하는 스팟이 없습니다.' }}</div>
+              <div v-else-if="!sortedAll.length" class="empty">
+                {{ allLoad.loading ? '스팟을 불러오는 중입니다.' : `${EXPERIENCE_LABELS[allExp]}에는 일치하는 스팟이 없습니다.` }}
+                <div v-if="!allLoad.loading && searchElsewhere.length" class="search-elsewhere">
+                  <span>다른 체험에서 찾았습니다.</span>
+                  <button v-for="row in searchElsewhere" :key="row.experience" class="btn outline small" type="button" @click="setAllExp(row.experience)">
+                    {{ EXPERIENCE_LABELS[row.experience] }} {{ row.count }}곳 보기
+                  </button>
+                </div>
+              </div>
               <ul v-else class="spot-rows">
                 <li v-for="(spot, index) in sortedAll" :key="spot.id" :style="{ animationDelay: `${Math.min(index * 24, 180)}ms` }">
                   <button type="button" @click="navigate(`/spot/${spot.id}`)">

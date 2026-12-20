@@ -2780,3 +2780,12 @@ textarea:focus {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+.search-elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
