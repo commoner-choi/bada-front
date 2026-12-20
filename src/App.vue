@@ -12,7 +12,7 @@ import {
 } from './lib/marine-data'
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
 import { geoErrorMessage, loginPathFor, pickSearchExperience, safeNextPath, searchPath } from './lib/navigation'
-import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
+import { appendById, mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
 import { runOnce } from './lib/pending'
 import { metric, metricRange } from './lib/format'
@@ -116,6 +116,9 @@ const pending = reactive(new Set<string>())
 // 화면이 예보를 마지막으로 받은 시각. 전에는 꼬리말에 "UPDATE: 09:42 KST" 가 고정으로 적혀 있었다.
 const dataLoadedAt = ref<Date | null>(null)
 const myPostTotal = ref(0)
+// 내 글과 장소별 글을 이어 받을 위치(서버가 준 nextCursor). 없으면 더 받을 글이 없다.
+const myPostCursor = ref<string | null>(null)
+const spotPostCursors = reactive<Record<string, string | null>>({})
 const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
 const postImageInput = ref<HTMLInputElement | null>(null)
@@ -648,6 +651,7 @@ function resetSession() {
   favoriteSpots.value = []
   myPostList.value = []
   myPostTotal.value = 0
+  myPostCursor.value = null
   // 글은 누구나 볼 수 있어 남기지만, 좋아요 표시는 이전 계정의 것이다.
   for (const post of community.value) post.liked = false
   for (const key of Object.keys(commentDrafts)) delete commentDrafts[key]
@@ -1000,7 +1004,7 @@ function distanceLabel(spot: Spot) {
 async function loadPosts(targetSpotId: string) {
   try {
     // 목록 응답에 본문 전체와 사진 전부가 있어 글마다 상세를 다시 부르지 않는다.
-    const { items, totalCount } = await postApi.list(targetSpotId)
+    const { items, totalCount, nextCursor } = await postApi.list(targetSpotId)
     const openComments = new Map(community.value.filter((post) => post.id === openPostId.value).map((post) => [post.id, post.comments]))
     const mapped = items.map((post) => {
       const mappedPost = mapPost(post, targetSpotId)
@@ -1011,6 +1015,7 @@ async function loadPosts(targetSpotId: string) {
       ...mapped,
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     if (totalCount != null) spotPostTotals[targetSpotId] = totalCount
+    spotPostCursors[targetSpotId] = nextCursor
     // 펼쳐 둔 글의 댓글은 다시 받는다. 다른 사람이 단 댓글이 보이게 한다.
     const open = community.value.find((post) => post.id === openPostId.value && post.spotId === targetSpotId)
     if (open) void loadComments(open)
@@ -1022,13 +1027,51 @@ async function loadPosts(targetSpotId: string) {
 async function loadMyPosts() {
   if (!user.loggedIn) return
   try {
-    const { items, totalCount } = await userApi.posts()
+    const { items, totalCount, nextCursor } = await userApi.posts()
     myPostList.value = items.map((post) => mapPost(post, String(post.spotId ?? '')))
     myPostTotal.value = totalCount ?? myPostList.value.length
+    myPostCursor.value = nextCursor
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
   }
+}
+
+/** 전에는 장소마다 글 50개까지만 받아 그보다 오래된 글은 볼 수 없었다. 받은 마지막 글 다음부터 이어 받는다. */
+function loadMoreSpotPosts() {
+  const targetSpotId = spotId.value
+  const cursor = spotPostCursors[targetSpotId]
+  if (!cursor) return
+  return runOnce(pending, `more-posts:${targetSpotId}`, async () => {
+    try {
+      const { items, totalCount, nextCursor } = await postApi.list(targetSpotId, cursor)
+      const shown = community.value.filter((post) => post.spotId === targetSpotId)
+      const more = items.map((post) => ({ ...mapPost(post, targetSpotId), comments: [] }))
+      community.value = [
+        ...community.value.filter((post) => post.spotId !== targetSpotId),
+        ...appendById(shown, more),
+      ]
+      if (totalCount != null) spotPostTotals[targetSpotId] = totalCount
+      spotPostCursors[targetSpotId] = nextCursor
+    } catch (error) {
+      showToast(`글을 더 불러오지 못했습니다. ${apiErrorMessage(error)}`, 'error')
+    }
+  })
+}
+
+function loadMoreMyPosts() {
+  const cursor = myPostCursor.value
+  if (!cursor) return
+  return runOnce(pending, 'more-my-posts', async () => {
+    try {
+      const { items, totalCount, nextCursor } = await userApi.posts(cursor)
+      myPostList.value = appendById(myPostList.value, items.map((post) => mapPost(post, String(post.spotId ?? ''))))
+      if (totalCount != null) myPostTotal.value = totalCount
+      myPostCursor.value = nextCursor
+    } catch (error) {
+      showToast(`글을 더 불러오지 못했습니다. ${apiErrorMessage(error)}`, 'error')
+    }
+  })
 }
 
 async function loadFavoriteSpots() {
@@ -2106,6 +2149,9 @@ function titleForPage() {
             </form>
           </div>
         </article>
+        <button v-if="spotPostCursors[spotId]" class="btn outline load-more" type="button" :disabled="pending.has(`more-posts:${spotId}`)" @click="loadMoreSpotPosts">
+          {{ pending.has(`more-posts:${spotId}`) ? '불러오는 중…' : `글 더 보기 (${spotPosts.length}/${spotPostTotals[spotId] ?? spotPosts.length})` }}
+        </button>
       </section>
     </main>
 
@@ -2231,6 +2277,9 @@ function titleForPage() {
                   <img :src="post.imageUrls[0]" alt="" loading="lazy" />
                   <span v-if="post.imageUrls.length > 1">+{{ post.imageUrls.length - 1 }}</span>
                 </div>
+              </button>
+              <button v-if="myPostCursor" class="btn outline load-more" type="button" :disabled="pending.has('more-my-posts')" @click="loadMoreMyPosts">
+                {{ pending.has('more-my-posts') ? '불러오는 중…' : `작성한 글 더 보기 (${myPosts.length}/${myPostTotal})` }}
               </button>
             </div>
           </section>

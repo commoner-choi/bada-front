@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapComment, mapPost, spotPostCounts } from './posts'
+import { appendById, mapComment, mapPost, spotPostCounts } from './posts'
 
 describe('글 목록 응답 바꾸기', () => {
   it('본문 전체와 사진 전부를 쓴다', () => {
@@ -45,5 +45,13 @@ describe('장소별 글 수', () => {
     const spots = [{ id: '3', postCount: 2 }]
 
     expect(spotPostCounts([spots], { '3': 3 })).toEqual({ '3': 3 })
+  })
+})
+
+describe('더 보기로 받은 글 붙이기', () => {
+  it('이미 있는 글은 다시 붙이지 않고 순서를 지킨다', () => {
+    // 첫 쪽을 쪽 번호로 받은 뒤 새 글이 올라오면, 이어 받은 쪽에 이미 본 글이 섞여 올 수 있다.
+    const shown = [{ id: '5' }, { id: '4' }]
+    expect(appendById(shown, [{ id: '4' }, { id: '3' }, { id: '2' }]).map((post) => post.id)).toEqual(['5', '4', '3', '2'])
   })
 })

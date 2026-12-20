@@ -182,6 +182,15 @@ export function httpStatusOf(error: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined
 }
 
+/** 글 목록 한 번에 받는 수. 목록에 본문 전체가 있어 처음 화면이 빨리 뜨게 작게 둔다. */
+const POST_PAGE_SIZE = 20;
+
+/** 다음 글을 이어 받을 위치. 더 없으면 null 이다. */
+export function nextCursorOf(payload: unknown): string | null {
+  const value = (payload as { nextCursor?: unknown } | null)?.nextCursor;
+  return typeof value === 'string' && value ? value : null;
+}
+
 export function totalCountOf(payload: unknown): number | undefined {
   const value = payload && typeof payload === "object" ? (payload as Record<string, unknown>).totalCount : undefined;
   return typeof value === "number" ? value : undefined;
@@ -293,9 +302,10 @@ export const userApi = {
     setAccessToken(response.accessToken);
     return response;
   },
-  async posts() {
-    const { data } = await apiClient.get("/users/me/posts", { params: { page: 1, pageSize: 50 } });
-    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data) };
+  /** cursor 없이 부르면 처음부터, 응답의 nextCursor 를 넘기면 그 다음부터 받는다. */
+  async posts(cursor?: string | null) {
+    const { data } = await apiClient.get("/users/me/posts", { params: { pageSize: POST_PAGE_SIZE, cursor: cursor || undefined } });
+    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data), nextCursor: nextCursorOf(data) };
   },
   async favoriteSpots(targetDate: string) {
     const { data } = await apiClient.get("/users/me/favorite-spots", { params: { page: 1, pageSize: 50, targetDate } });
@@ -361,9 +371,10 @@ export const aiApi = {
 
 export const postApi = {
   /** 글 목록과 그 장소의 전체 글 수. 전체 글 수는 장소 카드의 "글 N" 을 맞추는 데 쓴다. */
-  async list(spotId: string) {
-    const { data } = await apiClient.get(`/spots/${spotId}/posts`, { params: { page: 1, pageSize: 50 } });
-    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data) };
+  /** cursor 없이 부르면 처음부터, 응답의 nextCursor 를 넘기면 그 다음부터 받는다. */
+  async list(spotId: string, cursor?: string | null) {
+    const { data } = await apiClient.get(`/spots/${spotId}/posts`, { params: { pageSize: POST_PAGE_SIZE, cursor: cursor || undefined } });
+    return { items: extractList<ApiPost>(data), totalCount: totalCountOf(data), nextCursor: nextCursorOf(data) };
   },
   async create(spotId: string, body: { title: string; content: string; imageUrl?: string | null; imageUrls?: string[] }) {
     const { data } = await apiClient.post(`/spots/${spotId}/posts`, body);

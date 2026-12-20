@@ -1,6 +1,6 @@
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiClient, authApi, getAccessToken, httpStatusOf, onSessionExpired, setAccessToken, userApi } from './api'
+import { apiClient, authApi, getAccessToken, httpStatusOf, nextCursorOf, onSessionExpired, setAccessToken, userApi } from './api'
 
 type Reply = { status: number; data?: unknown }
 
@@ -113,5 +113,13 @@ describe('httpStatusOf', () => {
   it('응답이 없는 오류(네트워크 끊김 등)는 undefined 다', () => {
     expect(httpStatusOf(new Error('Network Error'))).toBeUndefined()
     expect(httpStatusOf(null)).toBeUndefined()
+  })
+})
+
+describe('nextCursorOf', () => {
+  it('더 받을 글이 있을 때만 위치를 돌려준다', () => {
+    expect(nextCursorOf({ items: [], nextCursor: 'abc' })).toBe('abc')
+    expect(nextCursorOf({ items: [], nextCursor: null })).toBeNull()
+    expect(nextCursorOf([])).toBeNull()
   })
 })
