@@ -106,3 +106,9 @@ export function normalizeImageUrl(value: string) {
   if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed
   return new URL(trimmed, API_BASE_URL).href
 }
+
+/** 이어 받은 글을 뒤에 붙인다. 이미 보여 준 글은 다시 붙이지 않는다. */
+export function appendById<T extends { id: string }>(shown: T[], more: T[]): T[] {
+  const ids = new Set(shown.map((post) => post.id))
+  return [...shown, ...more.filter((post) => !ids.has(post.id))]
+}

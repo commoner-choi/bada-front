@@ -1201,6 +1201,13 @@ textarea:focus {
   color: var(--foreground);
 }
 
+/* 글 목록 끝의 '더 보기'. 목록 폭을 다 써서 손가락으로 누르기 쉽게 한다. */
+.btn.load-more {
+  width: 100%;
+  margin-top: 12px;
+  justify-content: center;
+}
+
 .btn.small {
   padding: 8px 14px;
   font-size: 13px;
