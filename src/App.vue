@@ -15,6 +15,7 @@ import { loginPathFor, safeNextPath } from './lib/navigation'
 import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
 import { runOnce } from './lib/pending'
+import { metric, metricRange } from './lib/format'
 import {
   SORT_LABELS,
   filterByQuery,
@@ -111,6 +112,8 @@ const spotPostTotals = reactive<Record<string, number>>({})
 const myPostList = ref<CommunityPost[]>([])
 // 처리 중인 요청. 같은 버튼을 다시 눌러도 요청을 또 보내지 않고, 버튼을 잠시 막는다.
 const pending = reactive(new Set<string>())
+// 화면이 예보를 마지막으로 받은 시각. 전에는 꼬리말에 "UPDATE: 09:42 KST" 가 고정으로 적혀 있었다.
+const dataLoadedAt = ref<Date | null>(null)
 const myPostTotal = ref(0)
 const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
@@ -298,9 +301,15 @@ function applyRoute() {
     allQuery.value = url.searchParams.get('q') ?? ''
     allRegion.value = url.searchParams.get('region') ?? undefined
   } else if (parts[0] === 'spot' && parts[1]) {
-    // 상세는 들어오기 직전 화면에서 고른 날짜를 따른다. 그 밖의 화면에서 돌아오면 보던 날짜를 유지한다.
-    if (page.value === 'home') spotTargetDate.value = selectedDate.value
-    else if (page.value === 'all' || page.value === 'me') spotTargetDate.value = listDate.value
+    // 상세는 들어오기 직전 화면에서 고른 날짜와 시간대를 따른다. 그 밖의 화면에서 돌아오면 보던 값을 유지한다.
+    // 전에는 시간대를 따르지 않아, 목록에서 오후 지수를 보고 들어와도 상세는 지금 시간대(오전)를 보여 줬다.
+    if (page.value === 'home') {
+      spotTargetDate.value = selectedDate.value
+      spotTimeSlot.value = homeTimeSlot.value
+    } else if (page.value === 'all' || page.value === 'me') {
+      spotTargetDate.value = listDate.value
+      if (page.value === 'all') spotTimeSlot.value = allTimeSlot.value
+    }
     page.value = 'spot'
     spotId.value = parts[1]
   } else if (parts[0] === 'auth' || (parts[0] === 'oauth' && parts[1] === 'callback')) {
@@ -423,6 +432,7 @@ async function loadHomeData() {
     homeMarkers[exp] = rows.map((row) => normalizeSpot(row, undefined, timeSlot))
     homeLoad.error = ''
     apiState.error = ''
+    dataLoadedAt.value = new Date()
   } catch (error) {
     if (token !== homeLoadToken) return
     homeLoad.error = apiErrorMessage(error)
@@ -463,6 +473,7 @@ async function loadSpotList(exp: ExperienceKey, targetDate: string, sort: SortKe
     syncFavoriteIds(spots)
     allLoad.error = ''
     apiState.error = ''
+    dataLoadedAt.value = new Date()
   } catch (error) {
     if (token !== allLoadToken) return
     allLoad.error = apiErrorMessage(error)
@@ -758,23 +769,23 @@ function summary(spot: Spot) {
   if (!hasForecast(spot)) return { primary: '예보 없음', secondary: '선택한 날짜의 예보가 없습니다' }
   switch (spot.experience) {
     case 'travel':
-      return { primary: `${spot.avgWtem}° · 파고 ${spot.avgWvhgt}m`, secondary: `${spot.weather} · ${spot.tdlvHrCn}` }
+      return { primary: `${metric(spot.avgWtem, '°')} · 파고 ${metric(spot.avgWvhgt, 'm')}`, secondary: `${spot.weather} · ${spot.tdlvHrCn}` }
     case 'swimming':
-      return { primary: `${spot.avgWtem}° · 파고 ${spot.maxWvhgt}m`, secondary: spot.opnStat }
+      return { primary: `${metric(spot.avgWtem, '°')} · 파고 ${metric(spot.maxWvhgt, 'm')}`, secondary: spot.opnStat }
     case 'fishing':
-      return { primary: `${spot.minWtem}-${spot.maxWtem}° · 파고 ${spot.maxWvhgt}m`, secondary: `${fishLabel(spot)} · ${spot.tdlvHrCn}` }
+      return { primary: `${metricRange(spot.minWtem, spot.maxWtem, '°')} · 파고 ${metric(spot.maxWvhgt, 'm')}`, secondary: `${fishLabel(spot)} · ${spot.tdlvHrCn}` }
     case 'scuba':
-      return { primary: `${spot.minWtem}-${spot.maxWtem}° · 유속 ${spot.maxCrsp}kn`, secondary: `물때 ${spot.tdlvHrCn}` }
+      return { primary: `${metricRange(spot.minWtem, spot.maxWtem, '°')} · 유속 ${metric(spot.maxCrsp, 'kn')}`, secondary: `물때 ${spot.tdlvHrCn}` }
     case 'mudflat':
-      return { primary: `${spot.minArtmp}-${spot.maxArtmp}° · ${spot.weather}`, secondary: `${spot.mdftExprnBgngTm}~${spot.mdftExprnEndTm}` }
+      return { primary: `${metricRange(spot.minArtmp, spot.maxArtmp, '°')} · ${spot.weather}`, secondary: `${spot.mdftExprnBgngTm}~${spot.mdftExprnEndTm}` }
     case 'surfing':
-      return { primary: `파고 ${spot.avgWvhgt}m · 주기 ${spot.avgWvpd}s`, secondary: `등급 ${spot.grdCn}` }
+      return { primary: `파고 ${metric(spot.avgWvhgt, 'm')} · 주기 ${metric(spot.avgWvpd, 's')}`, secondary: `등급 ${spot.grdCn}` }
   }
 }
 
 function analysisSummary(spot: Spot) {
   if (!hasForecast(spot)) return '선택한 날짜에는 이 스팟의 예보가 없습니다.'
-  return `현재 ${spot.name}의 ${EXPERIENCE_LABELS[spot.experience]} 지수는 ${spot.totalIndex} 입니다. 실시간 KHOA 기상·해양 데이터를 기반으로 산출되었으며, 시간대별 변화에 따라 조건이 달라질 수 있습니다.`
+  return `현재 ${spot.name}의 ${EXPERIENCE_LABELS[spot.experience]} 지수는 ${spot.totalIndex} 입니다. 국립해양조사원 예보를 바탕으로 산출했으며, 실제 바다 상황은 예보와 다를 수 있습니다.`
 }
 
 function aiRecommendationReason(spot: Spot) {
@@ -813,45 +824,45 @@ function statsForCard(spot: Spot) {
   switch (spot.experience) {
     case 'travel':
       return [
-        ['기온', `${spot.avgArtmp}°C`],
-        ['수온', `${spot.avgWtem}°C`],
-        ['파고', `${spot.avgWvhgt}m`],
-        ['풍속', `${spot.avgWspd}m/s`],
+        ['기온', metric(spot.avgArtmp, '°C')],
+        ['수온', metric(spot.avgWtem, '°C')],
+        ['파고', metric(spot.avgWvhgt, 'm')],
+        ['풍속', metric(spot.avgWspd, 'm/s')],
       ]
     case 'swimming':
       return [
-        ['기온', `${spot.avgArtmp}°C`],
-        ['수온', `${spot.avgWtem}°C`],
-        ['최고파고', `${spot.maxWvhgt}m`],
-        ['최고풍속', `${spot.maxWspd}m/s`],
+        ['기온', metric(spot.avgArtmp, '°C')],
+        ['수온', metric(spot.avgWtem, '°C')],
+        ['최고파고', metric(spot.maxWvhgt, 'm')],
+        ['최고풍속', metric(spot.maxWspd, 'm/s')],
       ]
     case 'fishing':
       return [
-        ['기온', `${spot.minArtmp}-${spot.maxArtmp}°`],
-        ['수온', `${spot.minWtem}-${spot.maxWtem}°`],
-        ['파고', `${spot.maxWvhgt}m`],
-        ['유속', spot.maxCrsp != null ? `${spot.maxCrsp}kn` : '-'],
+        ['기온', metricRange(spot.minArtmp, spot.maxArtmp, '°')],
+        ['수온', metricRange(spot.minWtem, spot.maxWtem, '°')],
+        ['파고', metric(spot.maxWvhgt, 'm')],
+        ['유속', metric(spot.maxCrsp, 'kn')],
       ]
     case 'scuba':
       return [
-        ['수온', `${spot.minWtem}-${spot.maxWtem}°`],
-        ['파고', `${spot.maxWvhgt}m`],
-        ['유속', `${spot.maxCrsp}kn`],
+        ['수온', metricRange(spot.minWtem, spot.maxWtem, '°')],
+        ['파고', metric(spot.maxWvhgt, 'm')],
+        ['유속', metric(spot.maxCrsp, 'kn')],
         ['물때', spot.tdlvHrCn],
       ]
     case 'mudflat':
       return [
-        ['기온', `${spot.minArtmp}-${spot.maxArtmp}°`],
-        ['풍속', `${spot.maxWspd}m/s`],
+        ['기온', metricRange(spot.minArtmp, spot.maxArtmp, '°')],
+        ['풍속', metric(spot.maxWspd, 'm/s')],
         ['날씨', spot.weather],
         ['체험시간', `${spot.mdftExprnBgngTm}~`],
       ]
     case 'surfing':
       return [
-        ['파고', `${spot.avgWvhgt}m`],
-        ['파주기', `${spot.avgWvpd}s`],
-        ['풍속', `${spot.avgWspd}m/s`],
-        ['수온', `${spot.avgWtem}°`],
+        ['파고', metric(spot.avgWvhgt, 'm')],
+        ['파주기', metric(spot.avgWvpd, 's')],
+        ['풍속', metric(spot.avgWspd, 'm/s')],
+        ['수온', metric(spot.avgWtem, '°')],
       ]
   }
 }
@@ -866,56 +877,56 @@ function detailFields(spot: Spot) {
       return [
         ['물때', spot.tdlvHrCn],
         ['날씨', spot.weather],
-        ['기온', `${spot.avgArtmp}°C`],
-        ['수온', `${spot.avgWtem}°C`],
-        ['파고', `${spot.avgWvhgt}m`],
-        ['풍속', `${spot.avgWspd}m/s`],
-        ['유속', `${spot.avgCrsp}kn`],
+        ['기온', metric(spot.avgArtmp, '°C')],
+        ['수온', metric(spot.avgWtem, '°C')],
+        ['파고', metric(spot.avgWvhgt, 'm')],
+        ['풍속', metric(spot.avgWspd, 'm/s')],
+        ['유속', metric(spot.avgCrsp, 'kn')],
         ['시간대', spot.predcNoonSeCd ?? '-'],
       ]
     case 'swimming':
       return [
         ['개장 여부', spot.opnStat],
-        ['기온', `${spot.avgArtmp}°C`],
-        ['수온', `${spot.avgWtem}°C`],
-        ['최고 파고', `${spot.maxWvhgt}m`],
-        ['최고 풍속', `${spot.maxWspd}m/s`],
+        ['기온', metric(spot.avgArtmp, '°C')],
+        ['수온', metric(spot.avgWtem, '°C')],
+        ['최고 파고', metric(spot.maxWvhgt, 'm')],
+        ['최고 풍속', metric(spot.maxWspd, 'm/s')],
         ['시간대', spot.predcNoonSeCd ?? '-'],
       ]
     case 'fishing':
       return [
         ['대상어', fishLabel(spot)],
         ['물때', spot.tdlvHrCn],
-        ['기온', `${spot.minArtmp}~${spot.maxArtmp}°C`],
-        ['수온', `${spot.minWtem}~${spot.maxWtem}°C`],
-        ['파고', `${spot.minWvhgt}~${spot.maxWvhgt}m`],
-        ['풍속', `${spot.minWspd}~${spot.maxWspd}m/s`],
-        ['유속', `${spot.minCrsp ?? 0.1}~${spot.maxCrsp ?? 0.3}kn`],
+        ['기온', metricRange(spot.minArtmp, spot.maxArtmp, '°C')],
+        ['수온', metricRange(spot.minWtem, spot.maxWtem, '°C')],
+        ['파고', metricRange(spot.minWvhgt, spot.maxWvhgt, 'm')],
+        ['풍속', metricRange(spot.minWspd, spot.maxWspd, 'm/s')],
+        ['유속', metricRange(spot.minCrsp, spot.maxCrsp, 'kn')],
         ['시간대', spot.predcNoonSeCd ?? '-'],
       ]
     case 'scuba':
       return [
         ['물때', spot.tdlvHrCn],
-        ['수온', `${spot.minWtem}~${spot.maxWtem}°C`],
-        ['파고', `${spot.minWvhgt}~${spot.maxWvhgt}m`],
-        ['유속', `${spot.minCrsp}~${spot.maxCrsp}kn`],
+        ['수온', metricRange(spot.minWtem, spot.maxWtem, '°C')],
+        ['파고', metricRange(spot.minWvhgt, spot.maxWvhgt, 'm')],
+        ['유속', metricRange(spot.minCrsp, spot.maxCrsp, 'kn')],
         ['시간대', spot.predcNoonSeCd ?? '-'],
       ]
     case 'mudflat':
       return [
         ['체험 시작', spot.mdftExprnBgngTm],
         ['체험 종료', spot.mdftExprnEndTm],
-        ['기온', `${spot.minArtmp}~${spot.maxArtmp}°C`],
-        ['풍속', `${spot.minWspd}~${spot.maxWspd}m/s`],
+        ['기온', metricRange(spot.minArtmp, spot.maxArtmp, '°C')],
+        ['풍속', metricRange(spot.minWspd, spot.maxWspd, 'm/s')],
         ['날씨', spot.weather],
       ]
     case 'surfing':
       return [
         ['권장 등급', spot.grdCn],
-        ['파고', `${spot.avgWvhgt}m`],
-        ['파주기', `${spot.avgWvpd}s`],
-        ['풍속', `${spot.avgWspd}m/s`],
-        ['수온', `${spot.avgWtem}°C`],
+        ['파고', metric(spot.avgWvhgt, 'm')],
+        ['파주기', metric(spot.avgWvpd, 's')],
+        ['풍속', metric(spot.avgWspd, 'm/s')],
+        ['수온', metric(spot.avgWtem, '°C')],
         ['시간대', spot.predcNoonSeCd ?? '-'],
       ]
   }
@@ -1592,7 +1603,7 @@ function titleForPage() {
       <header class="hero">
         <div>
           <h1>체험별 해양 레저 현황</h1>
-          <p>원하는 체험을 선택하면 전국 주요 스팟의 실시간 해양 지수와 기상 데이터를 맞춤형으로 분석해 드립니다.</p>
+          <p>원하는 체험을 선택하면 전국 주요 스팟의 해양 예보 지수와 기상 데이터를 맞춤형으로 분석해 드립니다.</p>
         </div>
       </header>
 
@@ -2297,9 +2308,9 @@ function titleForPage() {
     </div>
 
     <footer class="footer">
-      <span>© 2026 바다모여 — Specialized Maritime Forecasting</span>
-      <span>DATA: KHOA · ROMS</span>
-      <span>UPDATE: 09:42 KST</span>
+      <span>© 2026 바다모여</span>
+      <span>자료: 국립해양조사원 해양 예보(공공데이터포털)</span>
+      <span v-if="dataLoadedAt">예보 불러온 시각 {{ dataLoadedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) }}</span>
     </footer>
   </div>
 </template>

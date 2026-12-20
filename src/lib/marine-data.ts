@@ -59,23 +59,26 @@ export interface BaseSpot {
   recommendationReason?: string;
 }
 
+/** 예보 지표. 응답에 없으면 null 이고 화면에는 '-' 로 보인다. */
+export type Metric = number | null;
+
 export interface TravelSpot extends BaseSpot {
   experience: "travel";
   tdlvHrCn: string;
-  avgArtmp: number;
-  avgWspd: number;
-  avgWtem: number;
-  avgWvhgt: number;
-  avgCrsp: number;
+  avgArtmp: Metric;
+  avgWspd: Metric;
+  avgWtem: Metric;
+  avgWvhgt: Metric;
+  avgCrsp: Metric;
   weather: string;
 }
 
 export interface SwimmingSpot extends BaseSpot {
   experience: "swimming";
-  maxWvhgt: number;
-  avgWtem: number;
-  avgArtmp: number;
-  maxWspd: number;
+  maxWvhgt: Metric;
+  avgWtem: Metric;
+  avgArtmp: Metric;
+  maxWspd: Metric;
   opnStat: "개장" | "미개장";
 }
 
@@ -83,46 +86,46 @@ export interface FishingSpot extends BaseSpot {
   experience: "fishing";
   seafsTgfshNm: string;
   tdlvHrCn: string;
-  minWvhgt: number;
-  maxWvhgt: number;
-  minWtem: number;
-  maxWtem: number;
-  minArtmp: number;
-  maxArtmp: number;
-  minWspd: number;
-  maxWspd: number;
-  minCrsp?: number;
-  maxCrsp?: number;
+  minWvhgt: Metric;
+  maxWvhgt: Metric;
+  minWtem: Metric;
+  maxWtem: Metric;
+  minArtmp: Metric;
+  maxArtmp: Metric;
+  minWspd: Metric;
+  maxWspd: Metric;
+  minCrsp?: Metric;
+  maxCrsp?: Metric;
 }
 
 export interface MudflatSpot extends BaseSpot {
   experience: "mudflat";
   mdftExprnBgngTm: string;
   mdftExprnEndTm: string;
-  minArtmp: number;
-  maxArtmp: number;
-  minWspd: number;
-  maxWspd: number;
+  minArtmp: Metric;
+  maxArtmp: Metric;
+  minWspd: Metric;
+  maxWspd: Metric;
   weather: string;
 }
 
 export interface ScubaSpot extends BaseSpot {
   experience: "scuba";
   tdlvHrCn: string;
-  minWvhgt: number;
-  maxWvhgt: number;
-  minCrsp: number;
-  maxCrsp: number;
-  minWtem: number;
-  maxWtem: number;
+  minWvhgt: Metric;
+  maxWvhgt: Metric;
+  minCrsp: Metric;
+  maxCrsp: Metric;
+  minWtem: Metric;
+  maxWtem: Metric;
 }
 
 export interface SurfingSpot extends BaseSpot {
   experience: "surfing";
-  avgWvhgt: number;
-  avgWvpd: number;
-  avgWspd: number;
-  avgWtem: number;
+  avgWvhgt: Metric;
+  avgWvpd: Metric;
+  avgWspd: Metric;
+  avgWtem: Metric;
   grdCn: "입문" | "초급" | "중급" | "상급";
 }
 

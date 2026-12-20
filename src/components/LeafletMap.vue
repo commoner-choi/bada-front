@@ -237,9 +237,10 @@ function escapeHtml(value: string) {
   <div class="leaflet-map-shell" :class="{ 'has-weather-controls': weatherControls }">
     <div ref="container" class="leaflet-map" :style="{ height: `${height}px` }"></div>
     <div class="map-top-controls">
-      <div v-if="showLiveBadge" class="map-live-badge" aria-label="실시간 데이터">
+      <!-- 지도의 지수는 하루 몇 번 모으는 예보다. 실시간이라고 적지 않는다. -->
+      <div v-if="showLiveBadge" class="map-live-badge">
         <span aria-hidden="true"></span>
-        실시간
+        예보
       </div>
       <div v-if="weatherControls" class="map-layer-control" aria-label="Weather map layers">
         <button
