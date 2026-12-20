@@ -31,3 +31,14 @@ export function geoErrorMessage(code: number): string {
   if (code === 3) return '위치를 확인하는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 시도해 주세요.'
   return '위치를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'
 }
+
+export type ExperienceCount<E extends string = string> = { experience: E; count: number }
+
+/**
+ * 머리글 검색이 갈 체험. 목록 검색은 체험 하나 안에서만 찾으므로, 보던 체험에 결과가 없으면
+ * 결과가 가장 많은 체험으로 간다(summary 는 서버가 많은 순으로 준다).
+ */
+export function pickSearchExperience<E extends string>(summary: ExperienceCount<E>[], current: E): E {
+  if (summary.some((row) => row.experience === current && row.count > 0)) return current
+  return summary.find((row) => row.count > 0)?.experience ?? current
+}

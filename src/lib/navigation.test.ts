@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { geoErrorMessage, loginPathFor, safeNextPath, searchPath } from './navigation'
+import { geoErrorMessage, loginPathFor, pickSearchExperience, safeNextPath, searchPath } from './navigation'
+import { mapSearchSummary } from './api'
 
 describe('로그인 뒤 돌아갈 곳', () => {
   it('보던 화면의 주소를 그대로 돌려준다', () => {
@@ -35,5 +36,26 @@ describe('위치를 못 가져온 이유', () => {
     expect(geoErrorMessage(1)).toContain('위치 권한')
     expect(geoErrorMessage(2)).toContain('위치를 확인하지 못했습니다')
     expect(geoErrorMessage(3)).toContain('시간')
+  })
+})
+
+describe('검색할 체험 고르기', () => {
+  const summary = [{ experience: 'surfing' as const, count: 2 }, { experience: 'fishing' as const, count: 1 }]
+
+  it('보던 체험에 결과가 있으면 그대로 찾는다', () => {
+    expect(pickSearchExperience(summary, 'fishing')).toBe('fishing')
+  })
+
+  it('보던 체험에 없으면 결과가 가장 많은 체험으로 간다', () => {
+    expect(pickSearchExperience(summary, 'travel')).toBe('surfing')
+  })
+
+  it('어디에도 없으면 보던 체험에 머문다', () => {
+    expect(pickSearchExperience([], 'travel')).toBe('travel')
+  })
+
+  it('서버의 체험 이름을 화면 이름으로 바꾸고 모르는 체험은 버린다', () => {
+    expect(mapSearchSummary([{ experience: 'seaTravel', count: 3 }, { experience: 'unknown', count: 1 }]))
+      .toEqual([{ experience: 'travel', count: 3 }])
   })
 })

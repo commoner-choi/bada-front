@@ -301,7 +301,20 @@ export const userApi = {
   },
 };
 
+/** 서버의 체험별 검색 결과 수를 화면 체험 이름으로 바꾼다. 화면에 없는 체험은 버린다. */
+export function mapSearchSummary(rows: { experience: string; count: number }[]): { experience: ExperienceKey; count: number }[] {
+  return rows.flatMap((row) => {
+    const experience = appExperienceMap[row.experience];
+    return experience ? [{ experience, count: Number(row.count) || 0 }] : [];
+  });
+}
+
 export const spotApi = {
+  /** 검색어가 어느 체험에 몇 곳 있는지(많은 순) */
+  async searchSummary(keyword: string) {
+    const { data } = await apiClient.get("/spots/search-summary", { params: { keyword } });
+    return mapSearchSummary(Array.isArray(data) ? data : []);
+  },
   async dashboard(experience: ExperienceKey, targetDate: string, sort: AppSort, limit = 6, loc?: { lat: number; lon: number } | null, timeSlot?: ApiTimeSlot) {
     const { data } = await apiClient.get("/dashboard", {
       params: paramsWithLocation({ experience: toApiExperience(experience), targetDate, sort: toApiSort(sort), limit, ...(timeSlot ? { timeSlot } : {}) }, loc),
