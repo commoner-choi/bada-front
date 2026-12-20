@@ -146,6 +146,7 @@ const allLoad = reactive({ loading: false, error: '' })
 const searchElsewhere = ref<{ experience: ExperienceKey; count: number }[]>([])
 const spotDetailLoading = ref(false)
 const spotDetailError = ref('')
+const spotPostsLoad = reactive({ loading: false, error: '' })
 const chatOpen = ref(false)
 const chatDraft = ref('')
 const chatLoading = ref(false)
@@ -162,6 +163,7 @@ let toastTimer: number | undefined
 let chatMessageId = 1
 let homeLoadToken = 0
 let allLoadToken = 0
+let spotPostsLoadToken = 0
 const remoteSpots = reactive<Record<ExperienceKey, Spot[]>>({
   travel: [],
   surfing: [],
@@ -239,7 +241,8 @@ const selectedAllTimeSlot = computed(() => (allTimeSlotSelectable.value && allEx
 const currentSpot = computed(() => getSpot(spotId.value))
 const spotTimeSlotSelectable = computed(() => isTimeSlotSelectable(spotTargetDate.value))
 const selectedSpotTimeSlot = computed(() => (spotTimeSlotSelectable.value ? spotTimeSlot.value : undefined))
-const spotPosts = computed(() => community.value.filter((post) => post.spotId === spotId.value))
+const spotPostsReady = computed(() => !spotPostsLoad.loading && !spotPostsLoad.error)
+const spotPosts = computed(() => spotPostsReady.value ? community.value.filter((post) => post.spotId === spotId.value) : [])
 const myPosts = computed(() => myPostList.value)
 
 onSessionExpired(handleSessionExpired)
@@ -292,12 +295,17 @@ watch([spotId, spotTargetDate], () => {
 watch([page, spotId, listDate], () => {
   if (page.value === 'spot' && spotId.value) {
     void loadSpotDetail(spotId.value)
-    void loadPosts(spotId.value)
   }
   if (page.value === 'me') {
     void loadMyPosts()
     void loadFavoriteSpots()
   }
+})
+
+watch([page, spotId], ([currentPage, id]) => {
+  spotPostsLoad.error = ''
+  if (currentPage === 'spot' && id) void loadPosts(id)
+  else spotPostsLoad.loading = false
 })
 
 watch(spotTimeSlot, () => {
@@ -1007,10 +1015,18 @@ function distanceLabel(spot: Spot) {
 
 
 
+function isCurrentSpotPosts(targetSpotId: string, token: number) {
+  return page.value === 'spot' && spotId.value === targetSpotId && token === spotPostsLoadToken
+}
+
 async function loadPosts(targetSpotId: string) {
+  const token = ++spotPostsLoadToken
+  const isCurrent = () => isCurrentSpotPosts(targetSpotId, token)
+  spotPostsLoad.loading = true
   try {
     // 목록 응답에 본문 전체와 사진 전부가 있어 글마다 상세를 다시 부르지 않는다.
     const { items, totalCount, nextCursor } = await postApi.list(targetSpotId)
+    if (!isCurrent()) return
     const openComments = new Map(community.value.filter((post) => post.id === openPostId.value).map((post) => [post.id, post.comments]))
     const mapped = items.map((post) => {
       const mappedPost = mapPost(post, targetSpotId)
@@ -1022,11 +1038,14 @@ async function loadPosts(targetSpotId: string) {
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     if (totalCount != null) spotPostTotals[targetSpotId] = totalCount
     spotPostCursors[targetSpotId] = nextCursor
+    spotPostsLoad.error = ''
     // 펼쳐 둔 글의 댓글은 다시 받는다. 다른 사람이 단 댓글이 보이게 한다.
     const open = community.value.find((post) => post.id === openPostId.value && post.spotId === targetSpotId)
     if (open) void loadComments(open)
   } catch (error) {
-    apiState.error = apiErrorMessage(error)
+    if (isCurrent()) spotPostsLoad.error = apiErrorMessage(error)
+  } finally {
+    if (isCurrent()) spotPostsLoad.loading = false
   }
 }
 
@@ -1046,11 +1065,13 @@ async function loadMyPosts() {
 /** 전에는 장소마다 글 50개까지만 받아 그보다 오래된 글은 볼 수 없었다. 받은 마지막 글 다음부터 이어 받는다. */
 function loadMoreSpotPosts() {
   const targetSpotId = spotId.value
+  const token = spotPostsLoadToken
   const cursor = spotPostCursors[targetSpotId]
   if (!cursor) return
   return runOnce(pending, `more-posts:${targetSpotId}`, async () => {
     try {
       const { items, totalCount, nextCursor } = await postApi.list(targetSpotId, cursor)
+      if (!isCurrentSpotPosts(targetSpotId, token)) return
       const shown = community.value.filter((post) => post.spotId === targetSpotId)
       const more = items.map((post) => ({ ...mapPost(post, targetSpotId), comments: [] }))
       community.value = [
@@ -1060,7 +1081,9 @@ function loadMoreSpotPosts() {
       if (totalCount != null) spotPostTotals[targetSpotId] = totalCount
       spotPostCursors[targetSpotId] = nextCursor
     } catch (error) {
-      showToast(`글을 더 불러오지 못했습니다. ${apiErrorMessage(error)}`, 'error')
+      if (isCurrentSpotPosts(targetSpotId, token)) {
+        showToast(`글을 더 불러오지 못했습니다. ${apiErrorMessage(error)}`, 'error')
+      }
     }
   })
 }
@@ -2031,6 +2054,7 @@ function titleForPage() {
         <div>
         <span class="eyebrow">{{ EXPERIENCE_LABELS[currentSpot.experience] }} · {{ currentSpot.region }}</span>
           <h1>{{ currentSpot.name }}</h1>
+          <p>예보 날짜 · <time :datetime="spotTargetDate">{{ spotTargetDate }}</time></p>
           <p>{{ currentSpot.lat.toFixed(4) }}°N · {{ currentSpot.lot.toFixed(4) }}°E</p>
         </div>
         <div class="detail-actions">
@@ -2120,7 +2144,15 @@ function titleForPage() {
           <p>글을 작성하려면 로그인이 필요합니다.</p>
           <button class="btn primary small" type="button" @click="goLogin">로그인</button>
         </div>
-        <div v-if="!spotPosts.length" class="empty">아직 게시글이 없습니다. 첫 글을 남겨보세요.</div>
+        <LoadError
+          v-if="spotPostsLoad.error"
+          title="게시글을 불러오지 못했습니다."
+          :message="spotPostsLoad.error"
+          :loading="spotPostsLoad.loading"
+          @retry="loadPosts(spotId)"
+        />
+        <div v-else-if="spotPostsLoad.loading" class="empty">게시글을 불러오는 중입니다.</div>
+        <div v-else-if="!spotPosts.length" class="empty">아직 게시글이 없습니다. 첫 글을 남겨보세요.</div>
         <article v-for="post in spotPosts" :key="post.id" class="post">
           <div class="post-head">
             <div><h3>{{ post.title }}</h3><p>{{ post.author }} · {{ fmt(post.createdAt) }}</p></div>
@@ -2229,7 +2261,7 @@ function titleForPage() {
             </form>
           </div>
         </article>
-        <button v-if="spotPostCursors[spotId]" class="btn outline load-more" type="button" :disabled="pending.has(`more-posts:${spotId}`)" @click="loadMoreSpotPosts">
+        <button v-if="spotPostsReady && spotPostCursors[spotId]" class="btn outline load-more" type="button" :disabled="pending.has(`more-posts:${spotId}`)" @click="loadMoreSpotPosts">
           {{ pending.has(`more-posts:${spotId}`) ? '불러오는 중…' : `글 더 보기 (${spotPosts.length}/${spotPostTotals[spotId] ?? spotPosts.length})` }}
         </button>
       </section>

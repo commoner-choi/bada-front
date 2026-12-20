@@ -1,5 +1,5 @@
 import axios from "axios";
-import type { ExperienceKey, IndexLabel, Spot } from "./marine-data";
+import { indexLevel, type ExperienceKey, type IndexLabel, type Spot } from "./marine-data";
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8080";
@@ -210,7 +210,7 @@ export function unwrap<T>(payload: unknown): T {
 }
 
 export function normalizeSpot(raw: Record<string, unknown>, fallback?: Spot, preferredTimeSlot?: ApiTimeSlot): Spot {
-  const source = flattenMetrics(raw, preferredTimeSlot);
+  const source = flattenMetrics(raw, preferredTimeSlot, fallback?.experience);
   const experience = appExperienceMap[String(pick(source, ["experience"], fallback?.experience ?? "seaTravel"))] ?? "travel";
   const totalIndex = normalizeIndex(pick(source, ["totalIndex", "index", "indexLabel", "scoreLabel"], fallback?.totalIndex));
   const base = {
@@ -443,17 +443,19 @@ function paramsWithLocation(params: Record<string, unknown>, loc?: { lat: number
   return { ...params, userLat: loc.lat, userLng: loc.lon };
 }
 
-function flattenMetrics(source: Record<string, unknown>, preferredTimeSlot?: ApiTimeSlot) {
+function flattenMetrics(source: Record<string, unknown>, preferredTimeSlot?: ApiTimeSlot, fallbackExperience?: ExperienceKey) {
   // 시간대별 예보(forecasts)는 고른 시간대 것만 아래 selectedForecast 로 읽는다.
   // 통째로 훑으면 첫 시간대(오전)의 값이 오후 예보에 없는 지표를 채워, 오후 수온이 오전 값으로 보였다.
   const { forecasts, ...raw } = source;
   const metrics = raw.metrics && typeof raw.metrics === "object" ? (raw.metrics as Record<string, unknown>) : {};
   const rawItem = firstItem(raw);
   const metricItem = firstItem(metrics);
-  const forecast = selectedForecast(forecasts, preferredTimeSlot);
+  const rawValues = collectScalars(raw);
+  const isFishing = (raw.experience ?? rawValues.experience ?? fallbackExperience) === "fishing";
+  const forecast = selectedForecast(forecasts, preferredTimeSlot, isFishing);
   const forecastMetrics = objectValue(forecast.metrics);
   return {
-    ...collectScalars(raw),
+    ...rawValues,
     ...collectScalars(metrics),
     ...collectScalars(rawItem),
     ...collectScalars(metricItem),
@@ -468,30 +470,43 @@ function flattenMetrics(source: Record<string, unknown>, preferredTimeSlot?: Api
   };
 }
 
-function selectedForecast(value: unknown, preferredTimeSlot?: ApiTimeSlot): Record<string, unknown> {
+function selectedForecast(value: unknown, preferredTimeSlot: ApiTimeSlot | undefined, isFishing: boolean): Record<string, unknown> {
   if (!Array.isArray(value)) return {};
   const forecasts = value.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item)));
   if (!forecasts.length) return {};
-  const matches = preferredTimeSlot ? forecasts.filter((forecast) => normalizeTimeSlot(forecast.timeSlot) === preferredTimeSlot) : [forecasts[0]];
-  const selected = matches.length ? matches : [forecasts[0]];
-  return mergeForecasts(selected);
+  const first = forecasts[0];
+  const inTimeSlot = (timeSlot: ReturnType<typeof normalizeTimeSlot>) =>
+    forecasts.filter((forecast) => normalizeTimeSlot(forecast.timeSlot) === timeSlot);
+  const matches = preferredTimeSlot ? inTimeSlot(preferredTimeSlot) : [];
+  if (!isFishing) return mergeForecasts(matches.length ? matches : [first]);
+  return bestFishingForecast(matches.length ? matches : inTimeSlot(normalizeTimeSlot(first.timeSlot)));
+}
+
+function bestFishingForecast(forecasts: Record<string, unknown>[]) {
+  // 같은 지수면 서버가 먼저 보낸 예보의 수치를 쓴다.
+  const best = forecasts.reduce((best, forecast) =>
+    indexLevel(normalizeIndex(forecast.totalIndex)) > indexLevel(normalizeIndex(best.totalIndex)) ? forecast : best,
+  );
+  return { ...best, metrics: { ...objectValue(best.metrics), ...targetFishMetrics(forecasts) } };
 }
 
 function mergeForecasts(forecasts: Record<string, unknown>[]) {
   const merged: Record<string, unknown> = {};
   const mergedMetrics: Record<string, unknown> = {};
-  const targetFish = new Set<string>();
-
   for (const forecast of forecasts) {
-    const metrics = objectValue(forecast.metrics);
     Object.assign(merged, forecast);
-    Object.assign(mergedMetrics, metrics);
-    const fish = metrics.targetFish ?? forecast.targetFish;
-    if (fish !== undefined && fish !== null && fish !== "") targetFish.add(String(fish));
+    Object.assign(mergedMetrics, objectValue(forecast.metrics));
   }
+  return { ...merged, metrics: { ...mergedMetrics, ...targetFishMetrics(forecasts) } };
+}
 
-  if (targetFish.size) mergedMetrics.targetFish = [...targetFish].join(", ");
-  return { ...merged, metrics: mergedMetrics };
+function targetFishMetrics(forecasts: Record<string, unknown>[]) {
+  const names = new Set<string>();
+  for (const forecast of forecasts) {
+    const fish = objectValue(forecast.metrics).targetFish ?? forecast.targetFish;
+    if (fish !== undefined && fish !== null && fish !== "") names.add(String(fish));
+  }
+  return names.size ? { targetFish: [...names].join(", ") } : {};
 }
 
 function pick(source: Record<string, unknown>, keys: string[], fallback?: unknown) {

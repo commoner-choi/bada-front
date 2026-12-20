@@ -1,6 +1,6 @@
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiClient, authApi, getAccessToken, httpStatusOf, nextCursorOf, onSessionExpired, setAccessToken, userApi } from './api'
+import { apiClient, authApi, getAccessToken, httpStatusOf, nextCursorOf, normalizeSpot, onSessionExpired, setAccessToken, userApi } from './api'
 
 type Reply = { status: number; data?: unknown }
 
@@ -136,5 +136,43 @@ describe('nextCursorOf', () => {
     expect(nextCursorOf({ items: [], nextCursor: 'abc' })).toBe('abc')
     expect(nextCursorOf({ items: [], nextCursor: null })).toBeNull()
     expect(nextCursorOf([])).toBeNull()
+  })
+})
+
+describe('바다 낚시의 어종별 예보', () => {
+  it('고른 시간대에서 지수가 가장 좋은 어종의 수치와 전체 대상어를 보여 준다', () => {
+    const spot = normalizeSpot({
+      spotId: 1,
+      experience: 'fishing',
+      forecasts: [
+        { timeSlot: '오전', totalIndex: '매우좋음', metrics: { targetFish: '돌돔' } },
+        { timeSlot: '오후', totalIndex: '나쁨', metrics: { targetFish: '감성돔', waveHeightMax: 1.1 } },
+        { timeSlot: '오후', totalIndex: '좋음', metrics: { targetFish: '농어', waterTemperatureMax: 24 } },
+        { timeSlot: '오후', totalIndex: '좋음', metrics: { targetFish: '참돔', waterTemperatureMax: 26 } },
+        { timeSlot: '오후', totalIndex: '보통', metrics: { targetFish: '우럭', waterTemperatureMax: 21 } },
+      ],
+    }, undefined, '오후')
+
+    expect(spot).toMatchObject({
+      predcNoonSeCd: '오후',
+      totalIndex: '좋음',
+      maxWtem: 24,
+      maxWvhgt: null,
+      seafsTgfshNm: '감성돔, 농어, 참돔, 우럭',
+    })
+  })
+
+  it.each([undefined, '오전'] as const)('고른 시간대(%s)가 없으면 첫 예보의 시간대에서 가장 좋은 지수를 쓴다', (timeSlot) => {
+    const spot = normalizeSpot({
+      spotId: 1,
+      experience: 'fishing',
+      forecasts: [
+        { timeSlot: '일', totalIndex: '보통', metrics: { targetFish: '감성돔' } },
+        { timeSlot: '일', totalIndex: '좋음', metrics: { targetFish: '우럭' } },
+        { timeSlot: '오후', totalIndex: '매우좋음', metrics: { targetFish: '참돔' } },
+      ],
+    }, undefined, timeSlot)
+
+    expect(spot).toMatchObject({ predcNoonSeCd: '일', totalIndex: '좋음', seafsTgfshNm: '감성돔, 우럭' })
   })
 })
