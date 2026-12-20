@@ -2659,14 +2659,30 @@ textarea:focus {
 }
 
 @media (max-width: 980px) {
+  /* 전에는 이 폭부터 '모두 보기'와 검색을 숨겨, 휴대폰·태블릿에서는 목록과 검색으로 갈 길이 없었다.
+     두 줄로 접어 검색은 아랫줄 전체 폭으로 둔다. */
   .site-header {
-    padding: 0 18px;
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 10px 18px;
     gap: 12px;
   }
 
-  .nav-links,
+  .nav-links {
+    gap: 14px;
+  }
+
+  .site-header .btn,
+  .profile-menu {
+    margin-left: auto;
+  }
+
   .header-search {
-    display: none;
+    order: 10;
+    flex-basis: 100%;
+    max-width: none;
+    margin-left: 0;
   }
 
   .page {
