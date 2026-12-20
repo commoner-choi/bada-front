@@ -2772,3 +2772,11 @@ textarea:focus {
     overflow-x: auto;
   }
 }
+
+/* 글과 댓글의 줄바꿈을 그대로 보여 준다. 전에는 여러 줄로 쓴 글이 한 줄로 붙었다. */
+.post > p,
+.comment-body p,
+.my-post-copy p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

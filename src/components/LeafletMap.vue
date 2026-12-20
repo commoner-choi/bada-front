@@ -69,6 +69,9 @@ function createMap() {
     zoom: props.focusId ? 11 : 7,
     scrollWheelZoom: false,
     zoomControl: true,
+    // 휴대폰에서 지도를 한 손가락으로 끌면 페이지가 내려가지 않고 지도만 움직여, 지도 아래로 갈 수 없었다.
+    // 휴대폰에서는 한 손가락은 페이지 스크롤에 두고, 지도는 두 손가락으로 확대하거나 +/- 로 움직인다.
+    dragging: !L.Browser.mobile,
   })
 
   // 이전에 쓰던 CARTO 배경은 키가 없으면 'API KEY REQUIRED' 그림을 내려 준다.
@@ -242,7 +245,7 @@ function escapeHtml(value: string) {
         <span aria-hidden="true"></span>
         예보
       </div>
-      <div v-if="weatherControls" class="map-layer-control" aria-label="Weather map layers">
+      <div v-if="weatherControls" class="map-layer-control" role="group" aria-label="지도 레이어">
         <button
           type="button"
           :class="{ active: !radarActive && !windActive }"
@@ -258,14 +261,16 @@ function escapeHtml(value: string) {
         >
           {{ radarLoading ? '로딩 중' : radarUnavailable ? '레이더 오류' : '레이더' }}
         </button>
+        <!-- 바람 레이어는 운영자가 키를 넣었을 때만 보인다. 사용자에게 설정 변수 이름을 보여 주지 않는다. -->
         <button
+          v-if="windApiKey"
           type="button"
           :class="{ active: windActive }"
-          :disabled="!windApiKey || windUnavailable"
-          :title="windApiKey ? '바람 레이어 보기' : 'VITE_OPENWEATHER_API_KEY를 설정하면 바람 레이어를 볼 수 있습니다'"
+          :disabled="windUnavailable"
+          title="바람 레이어 보기"
           @click="toggleWindLayer"
         >
-          {{ !windApiKey ? '바람 키 필요' : windUnavailable ? '바람 오류' : '바람' }}
+          {{ windUnavailable ? '바람 오류' : '바람' }}
         </button>
       </div>
     </div>
