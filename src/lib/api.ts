@@ -257,8 +257,21 @@ export function normalizeSpot(raw: Record<string, unknown>, fallback?: Spot, pre
 }
 
 export const authApi = {
-  async signup(body: { email: string; password: string; nickname: string }) {
+  /** 가입 인증번호를 메일로 보낸다. 이미 가입한 이메일이면 409, 너무 자주 요청하면 429(Retry-After). */
+  async requestSignupCode(email: string) {
+    await apiClient.post("/auth/signup/code", { email });
+  },
+  async signup(body: { email: string; password: string; nickname: string; verificationCode: string }) {
     const { data } = await apiClient.post("/auth/signup", body);
+    return unwrap<AuthResponse>(data);
+  },
+  /** 가입한 이메일이면 인증번호를 보낸다. 가입 여부와 상관없이 같은 응답이다. */
+  async requestPasswordResetCode(email: string) {
+    await apiClient.post("/auth/password-reset/code", { email });
+  },
+  /** 비밀번호를 바꾸고 로그인한다. 다른 기기의 로그인은 끊긴다. */
+  async resetPassword(body: { email: string; verificationCode: string; newPassword: string; newPasswordConfirm: string }) {
+    const { data } = await apiClient.post("/auth/password-reset", body);
     return unwrap<AuthResponse>(data);
   },
   async login(body: { email: string; password: string }) {

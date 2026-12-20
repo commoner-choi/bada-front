@@ -15,6 +15,7 @@ import { geoErrorMessage, loginPathFor, pickSearchExperience, safeNextPath, sear
 import { appendById, mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
 import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
 import { runOnce } from './lib/pending'
+import { CODE_LENGTH, codeButtonLabel, normalizeCode, retryAfterSeconds } from './lib/email-code'
 import { metric, metricRange } from './lib/format'
 import {
   SORT_LABELS,
@@ -130,9 +131,14 @@ const favoriteIds = ref<Set<string>>(new Set())
 const favoriteSpots = ref<Spot[]>([])
 const headerQuery = ref('')
 const profileMenuOpen = ref(false)
-const authMode = ref<'signin' | 'signup'>('signin')
-const authForm = reactive({ email: '', password: '', displayName: '' })
+const authMode = ref<'signin' | 'signup' | 'reset'>('signin')
+const authForm = reactive({ email: '', password: '', passwordConfirm: '', displayName: '', code: '' })
 const authMessage = ref('')
+// 이메일 인증번호(가입·비밀번호 찾기). 보낸 뒤 서버 한도(1분에 1번)만큼 다시 받기 버튼을 막는다.
+const codeSent = ref(false)
+const codeNotice = ref('')
+const codeSecondsLeft = ref(0)
+let codeTimer: number | undefined
 const apiState = reactive({ loading: false, error: '' })
 const toast = reactive<Toast>({ show: false, message: '', tone: 'success' })
 const homeLoad = reactive({ loading: false, error: '' })
@@ -1401,25 +1407,99 @@ async function submitAuthNow() {
     return
   }
 
+  if (authMode.value === 'reset' && password !== authForm.passwordConfirm) {
+    authMessage.value = '새 비밀번호가 서로 다릅니다.'
+    return
+  }
+  const code = normalizeCode(authForm.code)
+  if (authMode.value !== 'signin' && !codeSent.value) {
+    authMessage.value = '먼저 이메일로 인증번호를 받아 주세요.'
+    return
+  }
+  if (authMode.value !== 'signin' && code.length !== CODE_LENGTH) {
+    authMessage.value = `메일로 받은 인증번호 ${CODE_LENGTH}자리를 입력하세요.`
+    return
+  }
+
   try {
-    const result = authMode.value === 'signup'
-      ? await authApi.signup({ email, password, nickname: displayName.slice(0, 40) })
-      : await authApi.login({ email, password })
+    const mode = authMode.value
+    const result = mode === 'signup'
+      ? await authApi.signup({ email, password, nickname: displayName.slice(0, 40), verificationCode: code })
+      : mode === 'reset'
+        ? await authApi.resetPassword({ email, verificationCode: code, newPassword: password, newPasswordConfirm: authForm.passwordConfirm })
+        : await authApi.login({ email, password })
     resetSession()
     applyUser({ ...result.user, provider: 'LOCAL' }, result.accessToken)
     // 로그인 응답에는 가입일이 없어, 이전 계정의 가입일이나 오늘 날짜가 보였다.
     const profile = await userApi.me().catch(() => null)
     if (profile) applyUser(profile)
     authForm.password = ''
+    authForm.passwordConfirm = ''
+    resetCodeState()
+    if (mode === 'reset') {
+      authMode.value = 'signin'
+      showToast('비밀번호를 바꿨습니다. 다른 기기에서는 다시 로그인해야 합니다.')
+    }
     navigate(takeLoginNext())
   } catch (error) {
     authMessage.value = apiErrorMessage(error)
   }
 }
 
-function toggleAuthMode() {
-  authMode.value = authMode.value === 'signin' ? 'signup' : 'signin'
+function setAuthMode(mode: 'signin' | 'signup' | 'reset') {
+  authMode.value = mode
   authMessage.value = ''
+  authForm.password = ''
+  authForm.passwordConfirm = ''
+}
+
+function startCodeCooldown(seconds: number) {
+  window.clearInterval(codeTimer)
+  codeSecondsLeft.value = seconds
+  codeTimer = window.setInterval(() => {
+    codeSecondsLeft.value = Math.max(0, codeSecondsLeft.value - 1)
+    if (codeSecondsLeft.value === 0) window.clearInterval(codeTimer)
+  }, 1000)
+}
+
+function resetCodeState() {
+  window.clearInterval(codeTimer)
+  codeSent.value = false
+  codeNotice.value = ''
+  codeSecondsLeft.value = 0
+  authForm.code = ''
+}
+
+// 이메일이나 용도(가입·비밀번호 찾기)가 바뀌면 받은 번호를 쓸 수 없으므로 처음부터 다시 받는다.
+watch(() => `${authMode.value}:${authForm.email.trim().toLowerCase()}`, resetCodeState)
+
+function requestEmailCode() {
+  return runOnce(pending, 'email-code', requestEmailCodeNow)
+}
+
+async function requestEmailCodeNow() {
+  authMessage.value = ''
+  const email = authForm.email.trim()
+  if (!email.includes('@')) {
+    authMessage.value = '올바른 이메일을 입력하세요.'
+    return
+  }
+  try {
+    if (authMode.value === 'reset') await authApi.requestPasswordResetCode(email)
+    else await authApi.requestSignupCode(email)
+    codeSent.value = true
+    codeNotice.value = authMode.value === 'reset'
+      ? '가입한 이메일이면 인증번호를 보냈습니다. 메일이 없으면 스팸함도 확인해 주세요.'
+      : '인증번호를 보냈습니다. 10분 안에 입력해 주세요.'
+    startCodeCooldown(60)
+  } catch (error) {
+    if (httpStatusOf(error) === 429) {
+      // 조금 전에 받은 번호가 있을 수 있으니 입력 칸은 보여 준다.
+      codeSent.value = true
+      startCodeCooldown(retryAfterSeconds(error))
+    }
+    authMessage.value = apiErrorMessage(error)
+  }
 }
 
 function mockOAuth(provider: string) {
@@ -2163,10 +2243,10 @@ function titleForPage() {
 
     <main v-else-if="page === 'auth'" class="page account-page">
       <section class="account-panel auth-panel">
-        <h1>{{ authMode === 'signin' ? '로그인' : '회원가입' }}</h1>
-        <p>커뮤니티에 글과 댓글을 남기려면 로그인이 필요합니다.</p>
+        <h1>{{ authMode === 'signin' ? '로그인' : authMode === 'signup' ? '회원가입' : '비밀번호 찾기' }}</h1>
+        <p>{{ authMode === 'reset' ? '가입한 이메일로 인증번호를 받아 새 비밀번호를 정합니다.' : '커뮤니티에 글과 댓글을 남기려면 로그인이 필요합니다.' }}</p>
 
-        <div class="oauth-buttons">
+        <div v-if="authMode !== 'reset'" class="oauth-buttons">
           <button class="btn oauth google" type="button" @click="mockOAuth('Google')">
             <span class="oauth-icon google-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24">
@@ -2196,7 +2276,7 @@ function titleForPage() {
           </button>
         </div>
 
-        <div class="divider"><span>또는 이메일</span></div>
+        <div v-if="authMode !== 'reset'" class="divider"><span>또는 이메일</span></div>
 
         <form class="account-form" @submit.prevent="submitAuth">
           <label v-if="authMode === 'signup'">
@@ -2205,19 +2285,47 @@ function titleForPage() {
           </label>
           <label>
             <span>이메일</span>
-            <input v-model="authForm.email" type="email" autocomplete="email" />
+            <span class="input-with-action">
+              <input v-model="authForm.email" type="email" autocomplete="email" />
+              <button
+                v-if="authMode !== 'signin'"
+                class="btn outline"
+                type="button"
+                :disabled="pending.has('email-code') || codeSecondsLeft > 0"
+                @click="requestEmailCode"
+              >{{ pending.has('email-code') ? '보내는 중…' : codeButtonLabel(codeSent, codeSecondsLeft) }}</button>
+            </span>
           </label>
+          <!-- maxlength 를 두면 '720 629'처럼 공백을 섞어 붙여 넣을 때 공백까지 세어 마지막 숫자가 잘린다. 숫자 6자리 제한은 normalizeCode 가 한다. -->
+          <label v-if="authMode !== 'signin' && codeSent">
+            <span>인증번호</span>
+            <input
+              v-model="authForm.code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              placeholder="메일로 받은 6자리"
+              @input="authForm.code = normalizeCode(authForm.code)"
+            />
+          </label>
+          <p v-if="codeNotice && authMode !== 'signin'" class="hint">{{ codeNotice }}</p>
           <label>
-            <span>비밀번호</span>
-            <input v-model="authForm.password" type="password" :autocomplete="authMode === 'signup' ? 'new-password' : 'current-password'" />
+            <span>{{ authMode === 'reset' ? '새 비밀번호' : '비밀번호' }}</span>
+            <input v-model="authForm.password" type="password" :autocomplete="authMode === 'signin' ? 'current-password' : 'new-password'" />
+          </label>
+          <label v-if="authMode === 'reset'">
+            <span>새 비밀번호 확인</span>
+            <input v-model="authForm.passwordConfirm" type="password" autocomplete="new-password" />
           </label>
           <p v-if="authMessage" class="form-message">{{ authMessage }}</p>
-          <button class="btn primary full" type="submit" :disabled="pending.has('auth')">{{ pending.has('auth') ? '확인 중…' : authMode === 'signin' ? '로그인' : '회원가입' }}</button>
+          <button class="btn primary full" type="submit" :disabled="pending.has('auth')">
+            {{ pending.has('auth') ? '확인 중…' : authMode === 'signin' ? '로그인' : authMode === 'signup' ? '회원가입' : '비밀번호 바꾸고 로그인' }}
+          </button>
+          <button v-if="authMode === 'signin'" class="forgot-password" type="button" @click="setAuthMode('reset')">비밀번호를 잊으셨나요?</button>
         </form>
 
         <p class="auth-switch">
-          {{ authMode === 'signin' ? '계정이 없으신가요?' : '이미 계정이 있으신가요?' }}
-          <button type="button" @click="toggleAuthMode">{{ authMode === 'signin' ? '회원가입' : '로그인' }}</button>
+          {{ authMode === 'signin' ? '계정이 없으신가요?' : authMode === 'signup' ? '이미 계정이 있으신가요?' : '비밀번호가 생각나셨나요?' }}
+          <button type="button" @click="setAuthMode(authMode === 'signin' ? 'signup' : 'signin')">{{ authMode === 'signin' ? '회원가입' : '로그인' }}</button>
         </p>
 
         <button class="back-link centered" type="button" @click="navigate('/')">← 대시보드로 돌아가기</button>
