@@ -11,6 +11,7 @@ import {
   type Spot,
 } from './lib/marine-data'
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
+import { loginPathFor, safeNextPath } from './lib/navigation'
 import {
   SORT_LABELS,
   filterByQuery,
@@ -26,6 +27,7 @@ import {
   currentApiTimeSlot,
   getAccessToken,
   normalizeSpot,
+  onSessionExpired,
   postApi,
   setAccessToken,
   spotApi,
@@ -82,7 +84,11 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   cancelled: '소셜 로그인을 취소했습니다.',
   email_exists: '다른 로그인 방법으로 이미 가입된 이메일입니다. 처음 가입한 방법으로 로그인해 주세요.',
   failed: '소셜 로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+  expired: '로그인을 시작한 지 오래됐거나 다른 창에서 시작한 로그인입니다. 다시 시도해 주세요.',
 }
+// 소셜 로그인은 다른 사이트를 다녀오므로 돌아갈 화면을 이 탭에 잠시 적어 둔다.
+const LOGIN_NEXT_KEY = 'badamoyeo-login-next'
+const INITIAL_CHAT_MESSAGE = '궁금한 날짜, 지역, 체험을 알려주시면 바다모여 예보를 기준으로 짧게 답변해 드릴게요.'
 const PROVIDER_LABELS: Record<string, string> = { GOOGLE: 'Google', KAKAO: '카카오', NAVER: '네이버' }
 
 const page = ref<Page>('home')
@@ -149,7 +155,7 @@ const chatMessages = ref<ChatMessage[]>([
   {
     id: 1,
     role: 'assistant',
-    content: '궁금한 날짜, 지역, 체험을 알려주시면 바다모여 예보를 기준으로 짧게 답변해 드릴게요.',
+    content: INITIAL_CHAT_MESSAGE,
     createdAt: new Date().toISOString(),
   },
 ])
@@ -249,6 +255,8 @@ const spotPosts = computed(() => community.value.filter((post) => post.spotId ==
 const myPosts = computed(() =>
   community.value.filter((post) => canManagePost(post)),
 )
+
+onSessionExpired(handleSessionExpired)
 
 onMounted(() => {
   loadUser()
@@ -597,12 +605,70 @@ async function loadSpotDetail(id: string) {
 }
 
 async function restoreSession() {
-  if (!getAccessToken()) return
+  // 토큰 없이 로그인 상태만 남아 있으면 화면은 로그인된 것처럼 보이고 글쓰기는 모두 실패한다.
+  // 로그인 유지 쿠키가 살아 있으면 새 토큰을 받고, 아니면 로그아웃 상태로 돌린다.
+  if (!getAccessToken()) {
+    if (!user.loggedIn) return
+    try {
+      const refreshed = await authApi.refresh()
+      setAccessToken(refreshed.accessToken)
+    } catch {
+      resetSession()
+      return
+    }
+  }
   try {
     applyUser(await userApi.me())
-  } catch {
-    clearAccessToken()
+  } catch (error) {
+    // 네트워크 오류는 로그인을 끝낼 이유가 아니다. 서버가 401 을 주면 갱신 실패 처리에서 이미 비웠다.
+    if ((error as { response?: { status?: number } }).response?.status === 401) resetSession()
   }
+}
+
+/** 로그아웃, 탈퇴, 로그인 만료가 함께 쓴다. 다음에 로그인하는 계정에 이전 계정의 정보가 남지 않게 모두 비운다. */
+function resetSession() {
+  clearAccessToken()
+  localStorage.removeItem('marinepro-user')
+  user.id = ''
+  user.loggedIn = false
+  user.name = 'Marine User'
+  user.email = 'demo@marinepro.kr'
+  user.avatarUrl = ''
+  user.createdAt = ''
+  user.provider = ''
+  favoriteIds.value = new Set()
+  favoriteSpots.value = []
+  for (const key of Object.keys(commentDrafts)) delete commentDrafts[key]
+  chatMessages.value = [{ id: ++chatMessageId, role: 'assistant', content: INITIAL_CHAT_MESSAGE, createdAt: new Date().toISOString() }]
+  settingsForm.displayName = ''
+  settingsForm.currentPassword = ''
+  settingsForm.newPassword = ''
+  settingsForm.confirmPassword = ''
+  settingsForm.deletePassword = ''
+  settingsForm.deleteText = ''
+  profileMenuOpen.value = false
+}
+
+/** 다른 기기에서 비밀번호를 바꿨거나 로그인 유지 기간이 지나 토큰을 갱신하지 못했다. */
+function handleSessionExpired() {
+  if (!user.loggedIn) return
+  resetSession()
+  showToast('로그인이 만료되었습니다. 다시 로그인해 주세요.', 'error')
+  if (page.value === 'me' || page.value === 'settings') navigate(loginPathFor(currentPath()))
+}
+
+function currentPath() {
+  return `${window.location.pathname}${window.location.search}`
+}
+
+function goLogin() {
+  navigate(loginPathFor(currentPath()))
+}
+
+function takeLoginNext() {
+  const next = new URLSearchParams(window.location.search).get('next') ?? sessionStorage.getItem(LOGIN_NEXT_KEY)
+  sessionStorage.removeItem(LOGIN_NEXT_KEY)
+  return safeNextPath(next)
 }
 
 async function initializeSession() {
@@ -625,11 +691,12 @@ async function completeOAuthLogin() {
   }
   try {
     const result = await authApi.refresh()
+    resetSession()
     applyUser(result.user, result.accessToken)
     // 갱신 응답에는 로그인 방식이 없어, 비밀번호를 물을지 정하려고 프로필을 한 번 더 받는다.
     const profile = await userApi.me().catch(() => null)
     if (profile) applyUser(profile)
-    history.replaceState(null, '', '/')
+    history.replaceState(null, '', takeLoginNext())
     applyRoute()
     showToast('소셜 로그인이 완료되었습니다.')
   } catch (error) {
@@ -983,9 +1050,12 @@ async function loadFavoriteSpots() {
 }
 
 function syncFavoriteIds(spots: Spot[]) {
+  if (!user.loggedIn) return
   const next = new Set(favoriteIds.value)
   for (const spot of spots) {
+    // 서버가 즐겨찾기가 아니라고 답한 장소는 별을 지운다. 전에는 더하기만 해서 해제한 별이 남았다.
     if (spot.favorite) next.add(spot.id)
+    else next.delete(spot.id)
   }
   favoriteIds.value = next
 }
@@ -1088,7 +1158,7 @@ async function submitComment(post: CommunityPost) {
 
 async function toggleLike(post: CommunityPost) {
   if (!user.loggedIn) {
-    navigate('/auth')
+    goLogin()
     return
   }
   const wasLiked = post.liked
@@ -1162,7 +1232,7 @@ function onPostImages(event: Event) {
 
 async function toggleFavorite(spot: Spot) {
   if (!user.loggedIn) {
-    navigate('/auth')
+    goLogin()
     return
   }
   const next = new Set(favoriteIds.value)
@@ -1309,9 +1379,13 @@ async function submitAuth() {
     const result = authMode.value === 'signup'
       ? await authApi.signup({ email, password, nickname: displayName.slice(0, 40) })
       : await authApi.login({ email, password })
+    resetSession()
     applyUser({ ...result.user, provider: 'LOCAL' }, result.accessToken)
+    // 로그인 응답에는 가입일이 없어, 이전 계정의 가입일이나 오늘 날짜가 보였다.
+    const profile = await userApi.me().catch(() => null)
+    if (profile) applyUser(profile)
     authForm.password = ''
-    navigate('/')
+    navigate(takeLoginNext())
   } catch (error) {
     authMessage.value = apiErrorMessage(error)
   }
@@ -1323,18 +1397,21 @@ function toggleAuthMode() {
 }
 
 function mockOAuth(provider: string) {
+  sessionStorage.setItem(LOGIN_NEXT_KEY, safeNextPath(new URLSearchParams(window.location.search).get('next')))
   window.location.href = authApi.oauthUrl(provider.toLowerCase())
 }
 
 async function signOut() {
+  let serverSignedOut = true
   try {
     await authApi.logout()
   } catch {
-    clearAccessToken()
+    serverSignedOut = false
   }
-  user.loggedIn = false
-  saveUser()
+  resetSession()
   navigate('/')
+  if (serverSignedOut) showToast('로그아웃했습니다.')
+  else showToast('서버에 로그아웃을 알리지 못했습니다. 이 기기의 로그인 정보는 지웠습니다.', 'error')
 }
 
 async function saveProfile() {
@@ -1395,17 +1472,7 @@ async function deleteAccount() {
   }
   community.value = community.value.filter((post) => post.authorEmail !== user.email)
   saveCommunity()
-  localStorage.removeItem('marinepro-user')
-  clearAccessToken()
-  user.id = ''
-  user.loggedIn = false
-  user.name = 'Marine User'
-  user.email = 'demo@marinepro.kr'
-  user.avatarUrl = ''
-  user.createdAt = ''
-  user.provider = ''
-  settingsForm.deletePassword = ''
-  settingsForm.deleteText = ''
+  resetSession()
   showToast('회원탈퇴가 완료되었습니다.')
   navigate('/')
 }
@@ -1550,7 +1617,7 @@ function titleForPage() {
         <span>Search</span>
         <input v-model="headerQuery" type="search" placeholder="스팟 또는 지역 검색..." />
       </form>
-      <button v-if="!user.loggedIn" class="btn primary small" type="button" @click="navigate('/auth')">로그인</button>
+      <button v-if="!user.loggedIn" class="btn primary small" type="button" @click="goLogin">로그인</button>
       <div v-else class="profile-menu">
         <button class="avatar" type="button" aria-label="프로필 메뉴" @click="profileMenuOpen = !profileMenuOpen">
           <img v-if="user.avatarUrl" :src="user.avatarUrl" alt="" />
@@ -1899,7 +1966,7 @@ function titleForPage() {
         </form>
         <div v-else class="login-callout">
           <p>글을 작성하려면 로그인이 필요합니다.</p>
-          <button class="btn primary small" type="button" @click="navigate('/auth')">로그인</button>
+          <button class="btn primary small" type="button" @click="goLogin">로그인</button>
         </div>
         <div v-if="!spotPosts.length" class="empty">아직 게시글이 없습니다. 첫 글을 남겨보세요.</div>
         <article v-for="post in spotPosts" :key="post.id" class="post">
@@ -2085,7 +2152,7 @@ function titleForPage() {
       <section v-if="!user.loggedIn" class="account-panel auth-panel">
         <h1>로그인이 필요합니다</h1>
         <p>내가 작성한 커뮤니티 글을 확인하려면 로그인하세요.</p>
-        <button class="btn primary" type="button" @click="navigate('/auth')">로그인</button>
+        <button class="btn primary" type="button" @click="goLogin">로그인</button>
       </section>
       <section v-else class="my-page">
         <header class="account-header">
@@ -2145,7 +2212,7 @@ function titleForPage() {
       <section v-if="!user.loggedIn" class="account-panel auth-panel">
         <h1>로그인이 필요합니다</h1>
         <p>프로필 정보와 보안 설정을 관리하려면 로그인하세요.</p>
-        <button class="btn primary" type="button" @click="navigate('/auth')">로그인</button>
+        <button class="btn primary" type="button" @click="goLogin">로그인</button>
       </section>
       <section v-else class="settings-page">
         <header class="account-header">

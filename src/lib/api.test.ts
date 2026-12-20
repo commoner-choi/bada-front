@@ -1,0 +1,105 @@
+import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { apiClient, authApi, getAccessToken, onSessionExpired, setAccessToken, userApi } from './api'
+
+type Reply = { status: number; data?: unknown }
+
+/** 서버 대신 주소별로 정한 답을 돌려주고, 받은 요청을 순서대로 남긴다. */
+function fakeServer(routes: Record<string, () => Reply>) {
+  const calls: string[] = []
+  apiClient.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+    const key = `${config.method?.toUpperCase()} ${config.url}`
+    calls.push(key)
+    const reply = routes[key]?.() ?? { status: 404, data: { message: 'not found' } }
+    const response = { data: reply.data ?? {}, status: reply.status, statusText: '', headers: {}, config } as AxiosResponse
+    if (reply.status >= 400) {
+      throw new AxiosError('fail', String(reply.status), config, null, response)
+    }
+    return response
+  }
+  return calls
+}
+
+describe('토큰 갱신', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    onSessionExpired(() => {})
+  })
+
+  it('로그인에서 비밀번호가 틀리면 토큰을 갱신하지 않는다', async () => {
+    // 갱신하면 남아 있던 쿠키의 이전 계정 토큰이 저장돼, 다시 열었을 때 그 계정으로 로그인된다.
+    setAccessToken('previous-account-token')
+    const calls = fakeServer({
+      'POST /auth/login': () => ({ status: 401, data: { message: '이메일 또는 비밀번호가 올바르지 않습니다.' } }),
+      'POST /auth/refresh': () => ({ status: 200, data: { accessToken: 'previous-account-new', user: {} } }),
+    })
+
+    await expect(authApi.login({ email: 'a@example.test', password: 'wrong' })).rejects.toBeInstanceOf(AxiosError)
+
+    expect(calls).toEqual(['POST /auth/login'])
+  })
+
+  it('갱신마저 실패하면 로그인이 끝났다고 알린다', async () => {
+    setAccessToken('expired-token')
+    fakeServer({
+      'GET /users/me': () => ({ status: 401, data: { message: '로그인이 만료되었습니다.' } }),
+      'POST /auth/refresh': () => ({ status: 401, data: { message: '로그인이 필요합니다.' } }),
+    })
+    const expired = vi.fn()
+    onSessionExpired(expired)
+
+    await expect(userApi.me()).rejects.toBeInstanceOf(AxiosError)
+
+    expect(expired).toHaveBeenCalledTimes(1)
+    expect(getAccessToken()).toBeNull()
+  })
+
+  it('갱신에 실패해도 로그인 없이 볼 수 있는 화면은 토큰 없이 다시 받아 보여 준다', async () => {
+    setAccessToken('revoked-token')
+    const sentTokens: (string | undefined)[] = []
+    fakeServer({
+      'GET /dashboard': () => (sentTokens.length === 1 ? { status: 401 } : { status: 200, data: [] }),
+      'POST /auth/refresh': () => ({ status: 401 }),
+    })
+    const answer = apiClient.defaults.adapter as (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>
+    apiClient.defaults.adapter = (config: InternalAxiosRequestConfig) => {
+      if (config.url === '/dashboard') sentTokens.push(config.headers.Authorization as string | undefined)
+      return answer(config)
+    }
+
+    await expect(apiClient.get('/dashboard')).resolves.toMatchObject({ status: 200 })
+
+    expect(sentTokens).toEqual(['Bearer revoked-token', undefined])
+  })
+
+  it('갱신 요청이 서버에 닿지 못하면 로그인을 끝내지 않는다', async () => {
+    setAccessToken('expired-token')
+    apiClient.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      if (config.url === '/auth/refresh') throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+      throw new AxiosError('fail', '401', config, null, { data: {}, status: 401, statusText: '', headers: {}, config } as AxiosResponse)
+    }
+    const expired = vi.fn()
+    onSessionExpired(expired)
+
+    await expect(userApi.me()).rejects.toBeInstanceOf(AxiosError)
+
+    expect(expired).not.toHaveBeenCalled()
+    expect(getAccessToken()).toBe('expired-token')
+  })
+
+  it('갱신에 성공하면 새 토큰으로 한 번 다시 보낸다', async () => {
+    setAccessToken('expired-token')
+    let meCalls = 0
+    const calls = fakeServer({
+      'GET /users/me': () => (++meCalls === 1
+        ? { status: 401 }
+        : { status: 200, data: { email: 'a@example.test', nickname: '서퍼' } }),
+      'POST /auth/refresh': () => ({ status: 200, data: { accessToken: 'fresh-token', user: {} } }),
+    })
+
+    await expect(userApi.me()).resolves.toMatchObject({ nickname: '서퍼' })
+
+    expect(calls).toEqual(['GET /users/me', 'POST /auth/refresh', 'GET /users/me'])
+    expect(getAccessToken()).toBe('fresh-token')
+  })
+})

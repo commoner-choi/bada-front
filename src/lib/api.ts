@@ -22,11 +22,20 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+let sessionExpiredHandler: () => void = () => {};
+
+/** 토큰 갱신까지 실패해 로그인이 끝났을 때 부른다. 화면은 사용자 정보를 지우고 로그인 화면으로 보낸다. */
+export function onSessionExpired(handler: () => void) {
+  sessionExpiredHandler = handler;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && original && !original.__retried && !original.url?.includes("/auth/refresh")) {
+    // /auth 요청의 401 은 만료가 아니라 틀린 비밀번호 같은 실패다. 여기서 갱신하면
+    // 남아 있던 쿠키의 이전 계정 토큰이 저장돼, 다시 열었을 때 그 계정으로 로그인된다.
+    if (error.response?.status === 401 && original && !original.__retried && !String(original.url ?? "").includes("/auth/")) {
       original.__retried = true;
       try {
         refreshPromise ??= authApi.refresh().finally(() => {
@@ -37,8 +46,14 @@ apiClient.interceptors.response.use(
         original.headers ??= {};
         original.headers.Authorization = `Bearer ${refreshed.accessToken}`;
         return apiClient(original);
-      } catch {
+      } catch (refreshError) {
+        // 서버에 닿지 못한 것은 로그인이 끝난 것이 아니다. 서버가 거절했을 때만 로그인을 끝낸다.
+        if (!(refreshError as { response?: unknown }).response) return Promise.reject(error);
         clearAccessToken();
+        sessionExpiredHandler();
+        // 로그인 없이 볼 수 있는 화면은 토큰 없이 한 번 더 보내 그대로 보여 준다.
+        if (original.headers) delete original.headers.Authorization;
+        return apiClient(original);
       }
     }
     return Promise.reject(error);
