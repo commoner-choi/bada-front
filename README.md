@@ -30,6 +30,14 @@ npm run build
 npm run preview
 ```
 
+테스트(vitest, 브라우저 없이 node 에서 실행):
+
+```bash
+npm test
+```
+
+GitHub Actions 가 PR 과 master push 마다 `npm test` 와 `npm run build` 를 실행합니다.
+
 ## 환경 변수
 
 `.env.example`을 참고해 `.env`를 생성합니다.
@@ -91,9 +99,13 @@ API 클라이언트는 [src/lib/api.ts](src/lib/api.ts)에 모여 있습니다.
 요청 흐름:
 
 1. 일반 API 요청 시 accessToken을 `Authorization: Bearer ...` 헤더에 첨부합니다.
-2. 응답이 401이면 `/auth/refresh`를 호출합니다.
+2. 응답이 401이면 `/auth/refresh`를 호출합니다. 단, `/auth/*` 요청의 401(틀린 비밀번호 등)은 갱신하지 않습니다.
+   갱신하면 남아 있던 쿠키의 이전 계정 토큰이 저장되기 때문입니다.
 3. refresh 성공 시 새 accessToken을 저장하고 실패했던 요청을 한 번 재시도합니다.
-4. refresh 실패 시 accessToken을 제거합니다.
+4. 서버가 refresh 를 거절하면 accessToken을 지우고 화면의 로그인 상태(사용자 정보, 즐겨찾기, 작성 중인 댓글,
+   챗봇 대화)를 모두 비웁니다. 로그인 없이 볼 수 있는 요청은 토큰 없이 한 번 더 보내 화면을 그대로 보여 줍니다.
+   서버에 닿지 못한 실패(네트워크 오류)는 로그인을 끝내지 않습니다.
+5. 로그인 화면은 `?next=` 로 보던 화면을 기억했다가 로그인 뒤 그곳으로 돌아갑니다. 이 사이트 안의 경로만 받습니다.
 
 동시에 여러 요청이 401을 받아도 refresh 요청은 하나만 실행되도록 공유 Promise로 처리합니다.
 
