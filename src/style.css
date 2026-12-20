@@ -95,6 +95,8 @@ button {
   color: var(--foreground);
   font-size: 14px;
   font-weight: 800;
+  /* 여러 문제를 줄을 나눠 알린다. */
+  white-space: pre-line;
 }
 
 .toast.success {
