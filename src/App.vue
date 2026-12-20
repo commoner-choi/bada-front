@@ -13,6 +13,8 @@ import {
 import { defaultDate, getDateOptions, toYmd } from './lib/date-utils'
 import { loginPathFor, safeNextPath } from './lib/navigation'
 import { mapComment, mapPost, normalizeImageUrl, spotPostCounts, type CommunityComment, type CommunityPost } from './lib/posts'
+import { IMAGE_ACCEPT, checkImageFiles } from './lib/image-files'
+import { runOnce } from './lib/pending'
 import {
   SORT_LABELS,
   filterByQuery,
@@ -107,6 +109,8 @@ const community = ref<CommunityPost[]>([])
 // 장소 화면에서 글 목록을 받으며 알게 된 장소별 전체 글 수. 장소 목록의 글 수보다 새것이다.
 const spotPostTotals = reactive<Record<string, number>>({})
 const myPostList = ref<CommunityPost[]>([])
+// 처리 중인 요청. 같은 버튼을 다시 눌러도 요청을 또 보내지 않고, 버튼을 잠시 막는다.
+const pending = reactive(new Set<string>())
 const myPostTotal = ref(0)
 const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
@@ -370,9 +374,10 @@ function showToast(message: string, tone: Toast['tone'] = 'success') {
   toast.message = message
   toast.tone = tone
   if (toastTimer) window.clearTimeout(toastTimer)
+  // 오류는 읽고 고칠 시간이 더 필요하다.
   toastTimer = window.setTimeout(() => {
     toast.show = false
-  }, 3000)
+  }, tone === 'error' ? 6000 : 3000)
 }
 
 function openImageModal(url: string) {
@@ -1032,7 +1037,11 @@ async function loadComments(post: CommunityPost) {
 }
 
 
-async function submitPost() {
+function submitPost() {
+  return runOnce(pending, 'post', submitPostNow)
+}
+
+async function submitPostNow() {
   const spot = currentSpot.value
   if (!spot || !postForm.title.trim() || !postForm.content.trim()) return
   let imageUrls = postForm.imageUrl.trim() ? [postForm.imageUrl.trim()] : []
@@ -1080,7 +1089,13 @@ async function submitPost() {
   showToast('게시글이 등록되었습니다.')
 }
 
-async function deletePost(id: string) {
+function deletePost(id: string) {
+  // 한 번 눌러 바로 지워지면 잘못 눌렀을 때 되돌릴 방법이 없다.
+  if (!window.confirm('이 글을 삭제할까요? 삭제한 글은 되돌릴 수 없습니다.')) return
+  return runOnce(pending, `post-delete:${id}`, () => deletePostNow(id))
+}
+
+async function deletePostNow(id: string) {
   try {
     await postApi.delete(id)
     apiState.error = ''
@@ -1099,7 +1114,11 @@ async function deletePost(id: string) {
   showToast('게시글이 삭제되었습니다.')
 }
 
-async function submitComment(post: CommunityPost) {
+function submitComment(post: CommunityPost) {
+  return runOnce(pending, `comment:${post.id}`, () => submitCommentNow(post))
+}
+
+async function submitCommentNow(post: CommunityPost) {
   const draft = commentDrafts[post.id]?.trim()
   if (!draft) return
   try {
@@ -1116,7 +1135,11 @@ async function submitComment(post: CommunityPost) {
   showToast('댓글이 등록되었습니다.')
 }
 
-async function toggleLike(post: CommunityPost) {
+function toggleLike(post: CommunityPost) {
+  return runOnce(pending, `like:${post.id}`, () => toggleLikeNow(post))
+}
+
+async function toggleLikeNow(post: CommunityPost) {
   if (!user.loggedIn) {
     goLogin()
     return
@@ -1168,7 +1191,12 @@ async function editComment(comment: CommunityComment, draft = comment.content, n
   showToast('댓글이 수정되었습니다.')
 }
 
-async function deleteComment(post: CommunityPost, commentId: string) {
+function deleteComment(post: CommunityPost, commentId: string) {
+  if (!window.confirm('이 댓글을 삭제할까요? 삭제한 댓글은 되돌릴 수 없습니다.')) return
+  return runOnce(pending, `comment-delete:${commentId}`, () => deleteCommentNow(post, commentId))
+}
+
+async function deleteCommentNow(post: CommunityPost, commentId: string) {
   try {
     await postApi.deleteComment(commentId)
     apiState.error = ''
@@ -1184,10 +1212,18 @@ async function deleteComment(post: CommunityPost, commentId: string) {
 
 function onPostImages(event: Event) {
   const input = event.target as HTMLInputElement
-  postImageFiles.value = [...(input.files ?? [])].slice(0, 5)
+  const { accepted, problems } = checkImageFiles([...(input.files ?? [])], { maxCount: 5 })
+  postImageFiles.value = accepted
+  // 고른 사진과 input 의 파일이 달라지지 않게 비운다. 같은 사진을 다시 골라도 change 가 일어난다.
+  input.value = ''
+  if (problems.length) showToast(problems.join('\n'), 'error')
 }
 
-async function toggleFavorite(spot: Spot) {
+function toggleFavorite(spot: Spot) {
+  return runOnce(pending, `favorite:${spot.id}`, () => toggleFavoriteNow(spot))
+}
+
+async function toggleFavoriteNow(spot: Spot) {
   if (!user.loggedIn) {
     goLogin()
     return
@@ -1262,7 +1298,11 @@ function applyUser(apiUser: ApiUser, accessToken?: string) {
   saveUser()
 }
 
-async function submitAuth() {
+function submitAuth() {
+  return runOnce(pending, 'auth', submitAuthNow)
+}
+
+async function submitAuthNow() {
   authMessage.value = ''
   const email = authForm.email.trim()
   const password = authForm.password
@@ -1319,7 +1359,11 @@ async function signOut() {
   else showToast('서버에 로그아웃을 알리지 못했습니다. 이 기기의 로그인 정보는 지웠습니다.', 'error')
 }
 
-async function saveProfile() {
+function saveProfile() {
+  return runOnce(pending, 'profile', saveProfileNow)
+}
+
+async function saveProfileNow() {
   const name = settingsForm.displayName.trim()
   if (!name) return
   try {
@@ -1333,7 +1377,11 @@ async function saveProfile() {
   }
 }
 
-async function changePassword() {
+function changePassword() {
+  return runOnce(pending, 'password', changePasswordNow)
+}
+
+async function changePasswordNow() {
   if (!settingsForm.currentPassword) {
     showToast('현재 비밀번호를 입력해 주세요.', 'error')
     return
@@ -1362,7 +1410,11 @@ async function changePassword() {
   }
 }
 
-async function deleteAccount() {
+function deleteAccount() {
+  return runOnce(pending, 'withdraw', deleteAccountNow)
+}
+
+async function deleteAccountNow() {
   if (settingsForm.deleteText.trim() !== '회원탈퇴') return
   if (!isSocialAccount.value && !settingsForm.deletePassword) {
     showToast('회원 탈퇴를 위해 현재 비밀번호를 입력하세요.', 'error')
@@ -1383,36 +1435,29 @@ async function deleteAccount() {
 
 function onAvatarFile(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const { accepted, problems } = checkImageFiles([...(input.files ?? [])].slice(0, 1), { maxCount: 1 })
   input.value = ''
-  if (!file) return
-  if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
-    showToast('이미지는 5MB 이하의 이미지 파일만 업로드할 수 있습니다.', 'error')
+  if (problems.length) {
+    showToast(problems.join('\n'), 'error')
     return
   }
-  if (user.loggedIn) {
-    void userApi.uploadImage(file)
-      .then((result) => {
-        const profileImageUrl = normalizeProfileImageUrl(result.profileImageUrl)
-        if (profileImageUrl) {
-          user.avatarUrl = profileImageUrl
-          saveUser()
-          showToast('프로필 이미지가 변경되었습니다.')
-        }
-      })
-      .catch((error) => {
-        apiState.error = apiErrorMessage(error)
-        showToast(apiErrorMessage(error), 'error')
-      })
-  }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (!user.avatarUrl || user.avatarUrl.startsWith('data:')) {
-      user.avatarUrl = String(reader.result || '')
-      saveUser()
+  const file = accepted[0]
+  if (!file || !user.loggedIn) return
+  // 전에는 올리기 전에 이 기기에서 읽은 사진을 먼저 프로필로 저장해, 올리기에 실패해도 서버에 없는 사진이 남았다.
+  void runOnce(pending, 'avatar', async () => {
+    try {
+      const result = await userApi.uploadImage(file)
+      const profileImageUrl = normalizeProfileImageUrl(result.profileImageUrl)
+      if (profileImageUrl) {
+        user.avatarUrl = profileImageUrl
+        saveUser()
+        showToast('프로필 이미지가 변경되었습니다.')
+      }
+    } catch (error) {
+      apiState.error = apiErrorMessage(error)
+      showToast(`프로필 사진을 바꾸지 못했습니다. ${apiState.error}`, 'error')
     }
-  }
-  reader.readAsDataURL(file)
+  })
 }
 
 function normalizeProfileImageUrl(value?: string | null) {
@@ -1852,7 +1897,7 @@ function titleForPage() {
           <input v-model="postForm.title" maxlength="120" placeholder="제목" />
           <textarea v-model="postForm.content" maxlength="2000" rows="3" placeholder="내용을 입력하세요"></textarea>
           <label class="file-picker">
-            <input ref="postImageInput" class="visually-hidden" type="file" accept="image/*" multiple @change="onPostImages" />
+            <input ref="postImageInput" class="visually-hidden" type="file" :accept="IMAGE_ACCEPT" multiple @change="onPostImages" />
             <span class="file-picker-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24">
                 <path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 14.4-3.5-3.5a1.5 1.5 0 0 0-2.1 0L12 15.3 8.6 11.9a1.5 1.5 0 0 0-2.1 0L5 13.4V5h14v12.4ZM8.5 9A1.5 1.5 0 1 0 8.5 6a1.5 1.5 0 0 0 0 3Z" />
@@ -1860,13 +1905,13 @@ function titleForPage() {
             </span>
             <span>
               <strong>{{ postImageFiles.length ? `${postImageFiles.length}개 파일 선택됨` : '사진 선택' }}</strong>
-              <small>이미지는 최대 5개까지 업로드할 수 있습니다.</small>
+              <small>jpg, png, gif, webp · 한 장 5MB 이하 · 최대 5장</small>
             </span>
           </label>
           <div v-if="postImageFiles.length" class="selected-files">
             <span v-for="file in postImageFiles" :key="`${file.name}-${file.size}`">{{ file.name }}</span>
           </div>
-          <button class="btn primary" type="submit">게시글 작성</button>
+          <button class="btn primary" type="submit" :disabled="pending.has('post')">{{ pending.has('post') ? '등록 중…' : '게시글 작성' }}</button>
         </form>
         <div v-else class="login-callout">
           <p>글을 작성하려면 로그인이 필요합니다.</p>
@@ -1906,6 +1951,7 @@ function titleForPage() {
                 class="icon-action delete-action"
                 type="button"
                 aria-label="게시글 삭제"
+                :disabled="pending.has(`post-delete:${post.id}`)"
                 @click="deletePost(post.id)"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1966,7 +2012,7 @@ function titleForPage() {
                       <path d="M4 20h4.2L18.7 9.5a2 2 0 0 0 0-2.8l-1.4-1.4a2 2 0 0 0-2.8 0L4 15.8V20Zm11.9-13.3 1.4 1.4" />
                     </svg>
                   </button>
-                  <button class="icon-action delete-action" type="button" aria-label="댓글 삭제" @click="deleteComment(post, comment.id)">
+                  <button class="icon-action delete-action" type="button" aria-label="댓글 삭제" :disabled="pending.has(`comment-delete:${comment.id}`)" @click="deleteComment(post, comment.id)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M5 7h14M10 11v6m4-6v6M9 7l1-3h4l1 3m-8 0 1 13h8l1-13" />
                     </svg>
@@ -1976,7 +2022,7 @@ function titleForPage() {
             </div>
             <form v-if="user.loggedIn" @submit.prevent="submitComment(post)">
               <input v-model="commentDrafts[post.id]" maxlength="1000" placeholder="댓글을 입력하세요" />
-              <button class="btn primary small" type="submit">댓글</button>
+              <button class="btn primary small" type="submit" :disabled="pending.has(`comment:${post.id}`)">댓글</button>
             </form>
           </div>
         </article>
@@ -2037,10 +2083,10 @@ function titleForPage() {
           </label>
           <label>
             <span>비밀번호</span>
-            <input v-model="authForm.password" type="password" autocomplete="current-password" />
+            <input v-model="authForm.password" type="password" :autocomplete="authMode === 'signup' ? 'new-password' : 'current-password'" />
           </label>
           <p v-if="authMessage" class="form-message">{{ authMessage }}</p>
-          <button class="btn primary full" type="submit">{{ authMode === 'signin' ? '로그인' : '회원가입' }}</button>
+          <button class="btn primary full" type="submit" :disabled="pending.has('auth')">{{ pending.has('auth') ? '확인 중…' : authMode === 'signin' ? '로그인' : '회원가입' }}</button>
         </form>
 
         <p class="auth-switch">
@@ -2134,7 +2180,7 @@ function titleForPage() {
                 <span v-else>{{ user.name.charAt(0).toUpperCase() }}</span>
               </div>
               <label aria-label="프로필 이미지 변경">
-                <input type="file" accept="image/*" @change="onAvatarFile" />
+                <input type="file" :accept="IMAGE_ACCEPT" :disabled="pending.has('avatar')" @change="onAvatarFile" />
                 <span>카메라</span>
               </label>
             </div>
@@ -2149,7 +2195,7 @@ function titleForPage() {
               <span>닉네임</span>
               <input v-model="settingsForm.displayName" maxlength="40" />
             </label>
-            <button class="btn primary" type="submit">프로필 저장</button>
+            <button class="btn primary" type="submit" :disabled="pending.has('profile')">프로필 저장</button>
           </form>
         </section>
 
@@ -2169,7 +2215,7 @@ function titleForPage() {
               <span>새 비밀번호 확인</span>
               <input v-model="settingsForm.confirmPassword" type="password" autocomplete="new-password" />
             </label>
-            <button class="btn primary" type="submit">비밀번호 변경</button>
+            <button class="btn primary" type="submit" :disabled="pending.has('password')">비밀번호 변경</button>
           </form>
           <p v-if="!isSocialAccount" class="hint">비밀번호를 바꾸면 다른 기기에서는 다시 로그인해야 합니다.</p>
         </section>
@@ -2193,7 +2239,7 @@ function titleForPage() {
             <span>계속하려면 “회원탈퇴”를 입력하세요.</span>
             <input v-model="settingsForm.deleteText" placeholder="회원탈퇴" />
           </label>
-          <button class="btn danger" type="button" :disabled="(!isSocialAccount && !settingsForm.deletePassword) || settingsForm.deleteText.trim() !== '회원탈퇴'" @click="deleteAccount">탈퇴하기</button>
+          <button class="btn danger" type="button" :disabled="pending.has('withdraw') || (!isSocialAccount && !settingsForm.deletePassword) || settingsForm.deleteText.trim() !== '회원탈퇴'" @click="deleteAccount">탈퇴하기</button>
         </section>
       </section>
     </main>
