@@ -22,10 +22,13 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-let sessionExpiredHandler: () => void = () => {};
+let sessionExpiredHandler: (message?: string) => void = () => {};
 
-/** 토큰 갱신까지 실패해 로그인이 끝났을 때 부른다. 화면은 사용자 정보를 지우고 로그인 화면으로 보낸다. */
-export function onSessionExpired(handler: () => void) {
+/**
+ * 토큰 갱신까지 실패해 로그인이 끝났을 때 부른다. 화면은 사용자 정보를 지우고 로그인 화면으로 보낸다.
+ * message 는 서버가 알려 준 까닭이다(예: 복사된 로그인 유지 토큰이 쓰여 서버가 로그인을 끊었다).
+ */
+export function onSessionExpired(handler: (message?: string) => void) {
   sessionExpiredHandler = handler;
 }
 
@@ -50,7 +53,7 @@ apiClient.interceptors.response.use(
         // 서버에 닿지 못한 것은 로그인이 끝난 것이 아니다. 서버가 거절했을 때만 로그인을 끝낸다.
         if (!(refreshError as { response?: unknown }).response) return Promise.reject(error);
         clearAccessToken();
-        sessionExpiredHandler();
+        sessionExpiredHandler((refreshError as { response?: { data?: { message?: unknown } } }).response?.data?.message as string | undefined);
         // 로그인 없이 볼 수 있는 화면은 토큰 없이 한 번 더 보내 그대로 보여 준다.
         if (original.headers) delete original.headers.Authorization;
         return apiClient(original);

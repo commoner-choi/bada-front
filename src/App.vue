@@ -672,11 +672,11 @@ function resetSession() {
   profileMenuOpen.value = false
 }
 
-/** 다른 기기에서 비밀번호를 바꿨거나 로그인 유지 기간이 지나 토큰을 갱신하지 못했다. */
-function handleSessionExpired() {
+/** 다른 기기에서 비밀번호를 바꿨거나, 로그인 유지 기간이 지났거나, 서버가 보안을 위해 로그인을 끊어 토큰을 갱신하지 못했다. */
+function handleSessionExpired(message?: string) {
   if (!user.loggedIn) return
   resetSession()
-  showToast('로그인이 만료되었습니다. 다시 로그인해 주세요.', 'error')
+  showToast(typeof message === 'string' && message ? message : '로그인이 만료되었습니다. 다시 로그인해 주세요.', 'error')
   if (page.value === 'me' || page.value === 'settings') navigate(loginPathFor(currentPath()))
 }
 
