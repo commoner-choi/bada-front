@@ -50,8 +50,8 @@ apiClient.interceptors.response.use(
         original.headers.Authorization = `Bearer ${refreshed.accessToken}`;
         return apiClient(original);
       } catch (refreshError) {
-        // 서버에 닿지 못한 것은 로그인이 끝난 것이 아니다. 서버가 거절했을 때만 로그인을 끝낸다.
-        if (!(refreshError as { response?: unknown }).response) return Promise.reject(error);
+        // 원래의 401 을 돌려주면 부른 쪽이 로그인이 끝난 것으로 안다. 갱신하지 못한 까닭을 돌려준다.
+        if (!isLoginRejected(refreshError)) return Promise.reject(refreshError);
         clearAccessToken();
         sessionExpiredHandler((refreshError as { response?: { data?: { message?: unknown } } }).response?.data?.message as string | undefined);
         // 로그인 없이 볼 수 있는 화면은 토큰 없이 한 번 더 보내 그대로 보여 준다.
@@ -183,6 +183,15 @@ export function extractList<T>(payload: unknown): T[] {
 export function httpStatusOf(error: unknown): number | undefined {
   const status = (error as { response?: { status?: unknown } } | null)?.response?.status
   return typeof status === 'number' ? status : undefined
+}
+
+/**
+ * 토큰 갱신 실패가 로그인이 끝났다는 뜻인지. 서버에 닿지 못했거나 서버가 잠깐 고장 난 것(5xx)은 아니다.
+ * 서버는 토큰이 만료됐으면 401, 로그인 유지 쿠키가 없으면 400 을 준다.
+ */
+export function isLoginRejected(refreshError: unknown): boolean {
+  const status = httpStatusOf(refreshError)
+  return status === 400 || status === 401 || status === 403
 }
 
 /** 글 목록 한 번에 받는 수. 목록에 본문 전체가 있어 처음 화면이 빨리 뜨게 작게 둔다. */

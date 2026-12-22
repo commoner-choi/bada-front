@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import App from './App.vue'
-import { postApi, spotApi } from './lib/api'
+import { postApi, spotApi, userApi } from './lib/api'
 import { getDateOptions } from './lib/date-utils'
 
 vi.mock('./components/LeafletMap.vue', () => ({ default: { render: () => null } }))
@@ -116,4 +116,45 @@ it('대시보드에서 고른 예보 날짜를 상세 요청과 화면에 함께
     expect(time?.getAttribute('datetime')).toBe(tomorrow)
     expect(time?.textContent).toBe(tomorrow)
   })
+})
+
+it('내 활동을 불러오지 못하면 비어 있다고 하지 않고 다시 시도하게 한다', async () => {
+  localStorage.setItem('marinepro-user', JSON.stringify({ id: '1', loggedIn: true, name: '서퍼', email: 'surfer@example.test' }))
+  vi.spyOn(userApi, 'me').mockRejectedValue(new Error('network'))
+  const favorites = vi.spyOn(userApi, 'favoriteSpots').mockRejectedValue(new Error('network'))
+  const posts = vi.spyOn(userApi, 'posts').mockRejectedValue(new Error('network'))
+  try {
+    mount('/me')
+    await vi.waitFor(() => expect(root.textContent).toContain('즐겨찾기를 불러오지 못했습니다.'))
+    expect(root.textContent).toContain('작성한 글을 불러오지 못했습니다.')
+    expect(root.textContent).not.toContain('아직 즐겨찾기한 스팟이 없습니다.')
+    expect(root.textContent).not.toContain('아직 작성한 글이 없습니다.')
+
+    favorites.mockResolvedValue([])
+    posts.mockResolvedValue(emptyPage)
+    root.querySelectorAll<HTMLButtonElement>('.load-error button').forEach((retry) => retry.click())
+    await vi.waitFor(() => expect(root.textContent).toContain('아직 즐겨찾기한 스팟이 없습니다.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('아직 작성한 글이 없습니다.'))
+  } finally {
+    localStorage.clear()
+  }
+})
+
+it('즐겨찾기 지수는 눌러서 들어간 상세와 같은 시간대의 것을 보여 준다', async () => {
+  // 전에는 언제나 첫 예보(오전)의 지수를 보여, 같은 장소가 목록에서는 좋음, 상세에서는 나쁨으로 보였다.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 22, 15) })
+  localStorage.setItem('marinepro-user', JSON.stringify({ id: '1', loggedIn: true, name: '서퍼', email: 'surfer@example.test' }))
+  vi.spyOn(userApi, 'me').mockRejectedValue(new Error('network'))
+  vi.spyOn(userApi, 'posts').mockResolvedValue(emptyPage)
+  vi.spyOn(userApi, 'favoriteSpots').mockResolvedValue([{
+    spotId: 1, spotName: '욕지도', experience: 'surfing', lat: 34, lng: 128,
+    forecasts: [{ timeSlot: '오전', totalIndex: '좋음' }, { timeSlot: '오후', totalIndex: '나쁨' }],
+  }])
+  try {
+    mount('/me')
+    await vi.waitFor(() => expect(root.querySelector('.favorite-row .chip')?.textContent).toBe('나쁨'))
+  } finally {
+    vi.useRealTimers()
+    localStorage.clear()
+  }
 })
