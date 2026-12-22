@@ -876,6 +876,8 @@ textarea:focus {
 
 .leaflet-map-shell {
   position: relative;
+  /* Leaflet 은 안쪽 레이어에 200~1000 의 z-index 를 쓴다. 가두지 않으면 지도가 챗봇 창과 메뉴를 덮는다. */
+  isolation: isolate;
   margin-bottom: 48px;
 }
 
@@ -1731,6 +1733,19 @@ textarea:focus {
   height: 8px;
   background: #0f172a;
   transform: translateY(-4px) rotate(45deg);
+}
+
+/* 네 칸일 때 맨 오른쪽 칸의 설명은 왼쪽으로 편다. 오른쪽으로 펴면 보이지 않을 때도 가로 스크롤이 생긴다. */
+@media (min-width: 981px) {
+  .field-grid > div:nth-child(4n) .help-tip span {
+    right: 0;
+    left: auto;
+  }
+
+  .field-grid > div:nth-child(4n) .help-tip span::after {
+    right: 4px;
+    left: auto;
+  }
 }
 
 .help-tip:hover span,
