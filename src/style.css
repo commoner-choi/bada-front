@@ -1811,6 +1811,7 @@ textarea:focus {
 }
 
 .community-form,
+.edit-form,
 .comments form {
   display: grid;
   gap: 12px;
@@ -1930,6 +1931,7 @@ textarea:focus {
 }
 
 .post-actions,
+.edit-actions,
 .comment-actions {
   display: flex;
   gap: 8px;

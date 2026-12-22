@@ -158,3 +158,92 @@ it('즐겨찾기 지수는 눌러서 들어간 상세와 같은 시간대의 것
     localStorage.clear()
   }
 })
+
+describe('글과 댓글 수정', () => {
+  const content = '첫째 줄\n둘째 줄'
+  const writer = { writerId: 1, nickname: '서퍼' }
+
+  function field(label: string) {
+    return root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`)
+  }
+
+  function type(label: string, value: string) {
+    const input = field(label)!
+    input.value = value
+    input.dispatchEvent(new Event('input'))
+  }
+
+  async function press(label: string) {
+    const target = root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? button(label)
+    target!.click()
+    await nextTick()
+  }
+
+  beforeEach(async () => {
+    localStorage.setItem('marinepro-user', JSON.stringify({ id: '1', loggedIn: true, name: '서퍼', email: 'surfer@example.test' }))
+    vi.spyOn(userApi, 'me').mockRejectedValue(new Error('network'))
+    vi.spyOn(userApi, 'favoriteSpots').mockResolvedValue([])
+    vi.spyOn(userApi, 'posts').mockResolvedValue(emptyPage)
+    vi.spyOn(window, 'prompt').mockReturnValue(null)
+    vi.spyOn(postApi, 'list').mockResolvedValue({
+      items: [{ postId: 10, spotId: 1, writer, title: '후기', content, commentCount: 1 }], totalCount: 1, nextCursor: null,
+    })
+    vi.spyOn(postApi, 'comments').mockResolvedValue([{ commentId: 7, writer, content }])
+    mount('/spot/1')
+    await vi.waitFor(() => expect(root.querySelector('.post')).not.toBeNull())
+  })
+
+  afterEach(() => localStorage.clear())
+
+  it('여러 줄로 쓴 글을 줄바꿈 그대로 고친다', async () => {
+    // 전에는 한 줄만 적을 수 있는 브라우저 입력창(window.prompt)으로 고쳐 줄을 나눌 수 없었다.
+    const update = vi.spyOn(postApi, 'update').mockImplementation(async (_, body) => ({ postId: 10, spotId: 1, writer, ...body }))
+    await press('게시글 수정')
+    expect(field('수정할 내용')?.tagName).toBe('TEXTAREA')
+    expect(field('수정할 내용')?.value).toBe(content)
+
+    type('수정할 내용', `${content}\n셋째 줄`)
+    await press('저장')
+
+    await vi.waitFor(() => expect(root.querySelector('.post > p')?.textContent).toBe(`${content}\n셋째 줄`))
+    expect(update).toHaveBeenCalledWith('10', expect.objectContaining({ title: '후기', content: `${content}\n셋째 줄` }))
+    expect(field('수정할 내용')).toBeNull()
+  })
+
+  it('저장하지 못하면 적은 내용을 그대로 두고, 취소하면 원래 글을 보여 준다', async () => {
+    vi.spyOn(postApi, 'update').mockRejectedValue(new Error('network'))
+    await press('게시글 수정')
+    type('수정할 내용', '새로 적은 내용')
+    await press('저장')
+
+    await vi.waitFor(() => expect(root.textContent).toContain('게시글을 수정하지 못했습니다.'))
+    expect(field('수정할 내용')?.value).toBe('새로 적은 내용')
+
+    await press('취소')
+    expect(root.querySelector('.post > p')?.textContent).toBe(content)
+  })
+
+  it('빈 내용은 저장하지 않는다', async () => {
+    const update = vi.spyOn(postApi, 'update')
+    await press('게시글 수정')
+    type('수정할 내용', '  \n ')
+    await press('저장')
+
+    expect(update).not.toHaveBeenCalled()
+    expect(field('수정할 내용')).not.toBeNull()
+  })
+
+  it('여러 줄로 쓴 댓글을 줄바꿈 그대로 고친다', async () => {
+    const update = vi.spyOn(postApi, 'updateComment').mockImplementation(async (_, body) => ({ commentId: 7, writer, ...body }))
+    await press('댓글 보기 (1)')
+    await vi.waitFor(() => expect(root.querySelector('.comment-body p')?.textContent).toBe(content))
+    await press('댓글 수정')
+    expect(field('수정할 댓글')?.value).toBe(content)
+
+    type('수정할 댓글', `${content}\n셋째 줄`)
+    await press('저장')
+
+    await vi.waitFor(() => expect(root.querySelector('.comment-body p')?.textContent).toBe(`${content}\n셋째 줄`))
+    expect(update).toHaveBeenCalledWith('7', { content: `${content}\n셋째 줄` })
+  })
+})
