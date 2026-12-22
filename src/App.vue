@@ -148,6 +148,8 @@ const searchElsewhere = ref<{ experience: ExperienceKey; count: number }[]>([])
 const spotDetailLoading = ref(false)
 const spotDetailError = ref('')
 const spotPostsLoad = reactive({ loading: false, error: '' })
+const favoriteSpotsError = ref('')
+const myPostsError = ref('')
 const chatOpen = ref(false)
 const chatDraft = ref('')
 const chatLoading = ref(false)
@@ -632,7 +634,8 @@ async function loadSpotDetail(id: string) {
 
 async function restoreSession() {
   // 토큰 없이 로그인 상태만 남아 있으면 화면은 로그인된 것처럼 보이고 글쓰기는 모두 실패한다.
-  // 로그인 유지 쿠키가 살아 있으면 새 토큰을 받고, 아니면 로그아웃 상태로 돌린다.
+  // 로그인 유지 쿠키가 살아 있으면 새 토큰을 받고, 서버가 거절하면 로그아웃 상태로 돌린다.
+  // 서버에 닿지 못했거나 서버가 고장 났으면 그대로 둔다. 다음 요청이 401 을 받을 때 다시 갱신한다.
   if (!getAccessToken()) {
     if (!user.loggedIn) return
     try {
@@ -667,6 +670,8 @@ function resetSession() {
   myPostList.value = []
   myPostTotal.value = 0
   myPostCursor.value = null
+  favoriteSpotsError.value = ''
+  myPostsError.value = ''
   // 글은 누구나 볼 수 있어 남기지만, 좋아요 표시는 이전 계정의 것이다.
   for (const post of community.value) post.liked = false
   for (const key of Object.keys(commentDrafts)) delete commentDrafts[key]
@@ -1058,8 +1063,10 @@ async function loadMyPosts() {
     myPostTotal.value = totalCount ?? myPostList.value.length
     myPostCursor.value = nextCursor
     apiState.error = ''
+    myPostsError.value = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    myPostsError.value = apiState.error
   }
 }
 
@@ -1108,11 +1115,15 @@ async function loadFavoriteSpots() {
   if (!user.loggedIn) return
   try {
     const rows = await userApi.favoriteSpots(listDate.value)
-    favoriteSpots.value = rows.map((row) => normalizeSpot(row))
+    // 눌러서 들어갈 상세와 같은 시간대의 지수를 보여 준다. 고르지 않으면 언제나 오전 지수가 나온다.
+    const timeSlot = isTimeSlotSelectable(listDate.value) ? spotTimeSlot.value : undefined
+    favoriteSpots.value = rows.map((row) => normalizeSpot(row, undefined, timeSlot))
     favoriteIds.value = new Set([...favoriteIds.value, ...favoriteSpots.value.map((spot) => spot.id)])
     apiState.error = ''
+    favoriteSpotsError.value = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
+    favoriteSpotsError.value = apiState.error
   }
 }
 
@@ -2387,7 +2398,8 @@ function titleForPage() {
               </div>
               <strong>{{ favoriteSpots.length }}</strong>
             </div>
-            <div v-if="!favoriteSpots.length" class="empty compact">아직 즐겨찾기한 스팟이 없습니다.</div>
+            <LoadError v-if="favoriteSpotsError" title="즐겨찾기를 불러오지 못했습니다." :message="favoriteSpotsError" @retry="loadFavoriteSpots" />
+            <div v-else-if="!favoriteSpots.length" class="empty compact">아직 즐겨찾기한 스팟이 없습니다.</div>
             <div v-else class="favorite-list">
               <button v-for="spot in favoriteSpots" :key="spot.id" class="favorite-row" type="button" @click="navigate(`/spot/${spot.id}`)">
                 <span class="row-name"><small>{{ EXPERIENCE_LABELS[spot.experience] }} · {{ spot.region }}</small><strong>{{ spot.name }}</strong></span>
@@ -2405,7 +2417,8 @@ function titleForPage() {
               </div>
               <strong>{{ myPostTotal }}</strong>
             </div>
-            <div v-if="!myPosts.length" class="empty compact">아직 작성한 글이 없습니다.</div>
+            <LoadError v-if="myPostsError" title="작성한 글을 불러오지 못했습니다." :message="myPostsError" @retry="loadMyPosts" />
+            <div v-else-if="!myPosts.length" class="empty compact">아직 작성한 글이 없습니다.</div>
             <div v-else class="my-post-list">
               <button v-for="post in myPosts" :key="post.id" class="my-post-card" type="button" @click="navigate(`/spot/${post.spotId}`)">
                 <div class="my-post-copy">
