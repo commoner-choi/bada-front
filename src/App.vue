@@ -31,6 +31,7 @@ import {
   currentApiTimeSlot,
   getAccessToken,
   httpStatusOf,
+  isLoginRejected,
   normalizeSpot,
   onSessionExpired,
   postApi,
@@ -637,15 +638,15 @@ async function restoreSession() {
     try {
       const refreshed = await authApi.refresh()
       setAccessToken(refreshed.accessToken)
-    } catch {
-      resetSession()
+    } catch (error) {
+      if (isLoginRejected(error)) resetSession()
       return
     }
   }
   try {
     applyUser(await userApi.me())
   } catch (error) {
-    // 네트워크 오류는 로그인을 끝낼 이유가 아니다. 서버가 401 을 주면 갱신 실패 처리에서 이미 비웠다.
+    // 네트워크 오류나 서버 오류는 로그인을 끝낼 이유가 아니다. 이때는 401 이 아니라 갱신이 실패한 오류가 온다.
     if (httpStatusOf(error) === 401) resetSession()
   }
 }

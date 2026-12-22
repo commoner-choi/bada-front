@@ -102,6 +102,36 @@ describe('토큰 갱신', () => {
     expect(getAccessToken()).toBe('expired-token')
   })
 
+  it('갱신이 서버 오류로 실패하면 로그인을 끝내지 않고 그 오류를 알린다', async () => {
+    setAccessToken('expired-token')
+    fakeServer({
+      'GET /users/me': () => ({ status: 401 }),
+      'POST /auth/refresh': () => ({ status: 500, data: { message: '일시적인 문제가 생겼습니다.' } }),
+    })
+    const expired = vi.fn()
+    onSessionExpired(expired)
+
+    await expect(userApi.me()).rejects.toMatchObject({ response: { status: 500 } })
+
+    expect(expired).not.toHaveBeenCalled()
+    expect(getAccessToken()).toBe('expired-token')
+  })
+
+  it('로그인 유지 쿠키가 없어 갱신이 400 이면 로그인을 끝낸다', async () => {
+    setAccessToken('expired-token')
+    fakeServer({
+      'GET /users/me': () => ({ status: 401 }),
+      'POST /auth/refresh': () => ({ status: 400, data: { message: '로그인이 필요합니다.' } }),
+    })
+    const expired = vi.fn()
+    onSessionExpired(expired)
+
+    await expect(userApi.me()).rejects.toBeInstanceOf(AxiosError)
+
+    expect(expired).toHaveBeenCalledOnce()
+    expect(getAccessToken()).toBeNull()
+  })
+
   it('갱신에 성공하면 새 토큰으로 한 번 다시 보낸다', async () => {
     setAccessToken('expired-token')
     let meCalls = 0
