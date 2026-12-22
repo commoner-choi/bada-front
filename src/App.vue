@@ -125,6 +125,8 @@ const postForm = reactive({ title: '', content: '', imageUrl: '' })
 const postImageFiles = ref<File[]>([])
 const postImageInput = ref<HTMLInputElement | null>(null)
 const commentDrafts = reactive<Record<string, string>>({})
+// 고치는 중인 글과 댓글. 키는 `post:번호`, `comment:번호`. 있으면 본문 대신 입력칸을 보여 준다.
+const editDrafts = reactive<Record<string, { title: string; content: string }>>({})
 const openPostId = ref<string | null>(null)
 const selectedImageUrl = ref('')
 const postImageSlides = reactive<Record<string, number>>({})
@@ -675,6 +677,7 @@ function resetSession() {
   // 글은 누구나 볼 수 있어 남기지만, 좋아요 표시는 이전 계정의 것이다.
   for (const post of community.value) post.liked = false
   for (const key of Object.keys(commentDrafts)) delete commentDrafts[key]
+  for (const key of Object.keys(editDrafts)) delete editDrafts[key]
   chatMessages.value = [{ id: ++chatMessageId, role: 'assistant', content: INITIAL_CHAT_MESSAGE, createdAt: new Date().toISOString() }]
   settingsForm.displayName = ''
   settingsForm.currentPassword = ''
@@ -1282,12 +1285,21 @@ async function toggleLikeNow(post: CommunityPost) {
   }
 }
 
-// 수정에 실패하면 화면의 글은 그대로 두고, 입력한 내용을 채운 입력창을 다시 연다.
-async function editPost(post: CommunityPost, draft = { title: post.title, content: post.content }, notice = '') {
-  const title = window.prompt(`${notice}수정할 제목을 입력하세요.`, draft.title)?.trim()
-  if (!title) return
-  const content = window.prompt(`${notice}수정할 내용을 입력하세요.`, draft.content)?.trim()
-  if (!content) return
+/** 수정 버튼을 다시 눌러도 적던 내용을 지우지 않는다. */
+function startEdit(key: string, content: string, title = '') {
+  editDrafts[key] ??= { title, content }
+}
+
+function savePost(post: CommunityPost) {
+  return runOnce(pending, `post-edit:${post.id}`, () => savePostNow(post))
+}
+
+// 저장하지 못하면 입력칸을 닫지 않아 적은 내용이 남는다.
+async function savePostNow(post: CommunityPost) {
+  const key = `post:${post.id}`
+  const title = editDrafts[key]?.title.trim()
+  const content = editDrafts[key]?.content.trim()
+  if (!title || !content) return
   try {
     const updated = await postApi.update(post.id, { title, content, imageUrls: post.imageUrls })
     // 수정 응답에는 댓글이 없다. 펼쳐 둔 댓글은 그대로 둔다.
@@ -1295,21 +1307,30 @@ async function editPost(post: CommunityPost, draft = { title: post.title, conten
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    return editPost(post, { title, content }, `수정하지 못했습니다. ${apiState.error}\n`)
+    showToast(`게시글을 수정하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
+  delete editDrafts[key]
   showToast('게시글이 수정되었습니다.')
 }
 
-async function editComment(comment: CommunityComment, draft = comment.content, notice = '') {
-  const content = window.prompt(`${notice}수정할 댓글을 입력하세요.`, draft)?.trim()
+function saveComment(comment: CommunityComment) {
+  return runOnce(pending, `comment-edit:${comment.id}`, () => saveCommentNow(comment))
+}
+
+async function saveCommentNow(comment: CommunityComment) {
+  const key = `comment:${comment.id}`
+  const content = editDrafts[key]?.content.trim()
   if (!content) return
   try {
     Object.assign(comment, mapComment(await postApi.updateComment(comment.id, { content })))
     apiState.error = ''
   } catch (error) {
     apiState.error = apiErrorMessage(error)
-    return editComment(comment, content, `수정하지 못했습니다. ${apiState.error}\n`)
+    showToast(`댓글을 수정하지 못했습니다. ${apiState.error}`, 'error')
+    return
   }
+  delete editDrafts[key]
   showToast('댓글이 수정되었습니다.')
 }
 
@@ -2187,7 +2208,7 @@ function titleForPage() {
                 class="icon-action edit-action"
                 type="button"
                 aria-label="게시글 수정"
-                @click="editPost(post)"
+                @click="startEdit(`post:${post.id}`, post.content, post.title)"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M4 20h4.2L18.7 9.5a2 2 0 0 0 0-2.8l-1.4-1.4a2 2 0 0 0-2.8 0L4 15.8V20Zm11.9-13.3 1.4 1.4" />
@@ -2207,7 +2228,15 @@ function titleForPage() {
               </button>
             </div>
           </div>
-          <p>{{ post.content }}</p>
+          <form v-if="editDrafts[`post:${post.id}`]" class="edit-form" @submit.prevent="savePost(post)">
+            <input v-model="editDrafts[`post:${post.id}`].title" maxlength="120" aria-label="수정할 제목" />
+            <textarea v-model="editDrafts[`post:${post.id}`].content" maxlength="2000" rows="5" aria-label="수정할 내용"></textarea>
+            <div class="edit-actions">
+              <button class="btn primary small" type="submit" :disabled="pending.has(`post-edit:${post.id}`)">{{ pending.has(`post-edit:${post.id}`) ? '저장 중…' : '저장' }}</button>
+              <button class="btn outline small" type="button" @click="delete editDrafts[`post:${post.id}`]">취소</button>
+            </div>
+          </form>
+          <p v-else>{{ post.content }}</p>
           <div
             v-if="post.imageUrls.length"
             class="post-image-carousel"
@@ -2252,9 +2281,16 @@ function titleForPage() {
               <span class="comment-avatar">{{ comment.author.charAt(0).toUpperCase() }}</span>
               <div class="comment-body">
                 <div class="comment-meta"><strong>{{ comment.author }}</strong><span>{{ fmt(comment.createdAt) }}</span></div>
-                <p>{{ comment.content }}</p>
+                <form v-if="editDrafts[`comment:${comment.id}`]" class="edit-form" @submit.prevent="saveComment(comment)">
+                  <textarea v-model="editDrafts[`comment:${comment.id}`].content" maxlength="1000" rows="3" aria-label="수정할 댓글"></textarea>
+                  <div class="edit-actions">
+                    <button class="btn primary small" type="submit" :disabled="pending.has(`comment-edit:${comment.id}`)">{{ pending.has(`comment-edit:${comment.id}`) ? '저장 중…' : '저장' }}</button>
+                    <button class="btn outline small" type="button" @click="delete editDrafts[`comment:${comment.id}`]">취소</button>
+                  </div>
+                </form>
+                <p v-else>{{ comment.content }}</p>
                 <div v-if="canManageComment(comment)" class="comment-actions">
-                  <button class="icon-action edit-action" type="button" aria-label="댓글 수정" @click="editComment(comment)">
+                  <button class="icon-action edit-action" type="button" aria-label="댓글 수정" @click="startEdit(`comment:${comment.id}`, comment.content)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M4 20h4.2L18.7 9.5a2 2 0 0 0 0-2.8l-1.4-1.4a2 2 0 0 0-2.8 0L4 15.8V20Zm11.9-13.3 1.4 1.4" />
                     </svg>
